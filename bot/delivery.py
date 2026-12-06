@@ -31,8 +31,9 @@ async def deliver(bot: Bot, addr: dict, mail: Mail, premium: bool) -> bool:
             try:
                 await bot.send_message(
                     uid,
-                    f"⚠️ Daily limit reached ({config.FREE_DAILY_MAILS} mails/day on the free plan).\n"
-                    "New mails are being held back.\n\n💎 Upgrade with /premium for unlimited mails.",
+                    f"⚠️ Daily limit reached: the free plan shows {config.FREE_DAILY_MAILS} mails per day.\n"
+                    "Mails that arrive now will NOT be shown. The counter resets daily at 5:30 AM IST.\n\n"
+                    "💎 Get Premium (/premium) for unlimited mails.",
                 )
             except Exception:
                 pass
