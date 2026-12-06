@@ -1,0 +1,69 @@
+"""Stores an incoming mail and pushes it to the user on Telegram."""
+import logging
+
+from aiogram import Bot
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
+from aiogram.types import BufferedInputFile
+from aiogram.types import InlineKeyboardButton as Btn
+from aiogram.types import InlineKeyboardMarkup as Kb
+
+from . import config, db
+from .fmt import mail_text, short
+from .mail.base import Mail
+from .mail.textutil import find_otp
+
+log = logging.getLogger(__name__)
+
+
+async def deliver(bot: Bot, addr: dict, mail: Mail, premium: bool) -> bool:
+    uid = addr["user_id"]
+    hidden = (not premium) and await db.daily_count(uid) >= config.FREE_DAILY_MAILS
+    otp = find_otp(mail.subject, mail.body)
+    mid = await db.insert_message(
+        addr["id"], mail.uid, mail.sender[:200], mail.subject[:300],
+        mail.body[:20000], mail.date[:100], otp, hidden,
+    )
+    if mid is None:  # already stored earlier
+        return False
+
+    if hidden:
+        if await db.mark_limit_notified(uid):
+            try:
+                await bot.send_message(
+                    uid,
+                    f"⚠️ Daily limit reached ({config.FREE_DAILY_MAILS} mails/day on the free plan).\n"
+                    "New mails are being held back.\n\n💎 Upgrade with /premium for unlimited mails.",
+                )
+            except Exception:
+                pass
+        return False
+
+    await db.bump_daily(uid)
+    text = mail_text(addr["address"], mail.sender, mail.subject, mail.date, otp, mail.body,
+                     new=True, max_body=1200)
+    if mail.attachments and not premium:
+        text += f"\n\n📎 {len(mail.attachments)} attachment(s) - 🔒 Premium"
+    if mail.links and not premium:
+        text += "\n🔗 Verify-link buttons - 🔒 Premium"
+
+    rows = [[Btn(text="📖 Open full mail", callback_data=f"msg:{mid}")]]
+    link_rows = []
+    if premium:
+        for u in mail.links[:3]:
+            link_rows.append([Btn(text="🔗 " + short(u.split("://", 1)[-1], 40), url=u)])
+    try:
+        try:
+            await bot.send_message(uid, text, reply_markup=Kb(inline_keyboard=rows + link_rows))
+        except TelegramBadRequest:  # a bad URL must never block the mail itself
+            await bot.send_message(uid, text, reply_markup=Kb(inline_keyboard=rows))
+        if premium:
+            for name, data in mail.attachments:
+                if data:
+                    await bot.send_document(uid, BufferedInputFile(data, filename=name[:100]))
+                else:
+                    await bot.send_message(uid, f"📎 {name} (too large to forward)")
+    except TelegramForbiddenError:  # user blocked the bot
+        await db.deactivate(addr["id"])
+    except Exception as e:
+        log.warning("deliver failed: %s", e)
+    return True
