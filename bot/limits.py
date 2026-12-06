@@ -11,6 +11,7 @@ class Limits:
     expiry: int  # seconds
     daily_mails: Optional[int]  # None = unlimited
     extends: Optional[int]  # None = unlimited
+    daily_addresses: Optional[int] = None  # new addresses per 24h, None = unlimited
 
 
 FREE = Limits(
@@ -18,6 +19,7 @@ FREE = Limits(
     config.FREE_EXPIRY_MIN * 60,
     config.FREE_DAILY_MAILS,
     config.FREE_EXTENDS,
+    config.FREE_DAILY_ADDRESSES,
 )
 PREMIUM = Limits(config.PREMIUM_MAX_ADDRESSES, config.PREMIUM_EXPIRY_HOURS * 3600, None, None)
 
