@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import time
 
 from aiogram import BaseMiddleware, Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
@@ -9,8 +10,8 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import BotCommand
 from aiohttp import web
 
-from . import config, db, poller, webhook
-from .handlers import admin, user
+from . import api, config, db, dbx, poller, webhook
+from .handlers import admin, extra, user
 from .payments import init_payments_db
 from .payments import router as payments_router
 
@@ -19,7 +20,7 @@ log = logging.getLogger("tempmail")
 
 
 class AccessMiddleware(BaseMiddleware):
-    """Registers users, blocks banned ones."""
+    """Registers users, blocks banned ones, passes the user's language to handlers."""
 
     async def __call__(self, handler, event, data):
         u = data.get("event_from_user")
@@ -28,6 +29,31 @@ class AccessMiddleware(BaseMiddleware):
             row = await db.get_user(u.id)
             if row and row["banned"]:
                 return None
+            lang = (row or {}).get("lang")
+            if not lang:  # first time: detect from the Telegram app language
+                lang = "hi" if (u.language_code or "").startswith("hi") else "en"
+                await dbx.set_lang(u.id, lang)
+            data["lang"] = lang
+        return await handler(event, data)
+
+
+class ThrottleMiddleware(BaseMiddleware):
+    """Max 1 use of the same command per user every few seconds (admins are exempt)."""
+
+    def __init__(self, seconds: float = 3.0):
+        self.seconds = seconds
+        self.last = {}
+
+    async def __call__(self, handler, event, data):
+        u = event.from_user
+        if u and event.text and u.id not in config.ADMIN_IDS:
+            key = (u.id, event.text.split()[0].lower())
+            now = time.monotonic()
+            if now - self.last.get(key, 0) < self.seconds:
+                return None
+            self.last[key] = now
+            if len(self.last) > 5000:
+                self.last = {k: v for k, v in self.last.items() if now - v < self.seconds}
         return await handler(event, data)
 
 
@@ -38,6 +64,7 @@ async def main():
     fresh_db = not os.path.exists(config.DB_PATH)
     await db.init()
     await init_payments_db()
+    await dbx.init()
 
     bot = Bot(
         config.BOT_TOKEN,
@@ -45,6 +72,8 @@ async def main():
     )
     dp = Dispatcher(storage=MemoryStorage())
     dp.update.outer_middleware(AccessMiddleware())
+    dp.message.outer_middleware(ThrottleMiddleware(3.0))
+    dp.include_router(extra.router)  # first: its /admin help replaces the old one
     dp.include_router(admin.router)
     dp.include_router(user.router)
     dp.include_router(payments_router)  # keep last: it has the UPI screenshot state handlers
@@ -52,14 +81,18 @@ async def main():
     await bot.set_my_commands([
         BotCommand(command="new", description="Create a temp email"),
         BotCommand(command="inbox", description="Open inbox"),
+        BotCommand(command="read", description="Read a mail (/read 1)"),
         BotCommand(command="my", description="Your emails"),
         BotCommand(command="premium", description="Upgrade to Premium"),
         BotCommand(command="profile", description="Plan and usage"),
         BotCommand(command="invite", description="Invite friends"),
+        BotCommand(command="lang", description="Language / भाषा"),
         BotCommand(command="help", description="Help"),
     ])
 
-    runner = web.AppRunner(webhook.make_app(bot))
+    app = webhook.make_app(bot)
+    api.add_routes(app)
+    runner = web.AppRunner(app)
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", config.PORT).start()
     log.info("web server on :%s", config.PORT)
