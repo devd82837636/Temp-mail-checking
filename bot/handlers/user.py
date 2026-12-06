@@ -40,7 +40,8 @@ HELP = (
     "ℹ️ <b>Help</b>\n\n"
     "/new [name] - create email\n/inbox - current inbox\n/my - all your emails\n"
     "/domains - available domains\n/profile - plan &amp; usage\n/premium - upgrade\n/invite - referral link\n\n"
-    "🆓 <b>Free</b>: {fa} addresses, {fe} min expiry, {fd} mails/day, OTP detection.\n"
+    "🆓 <b>Free</b>: {fda} new addresses/day, {fe} min expiry, {fd} mails/day, OTP detection, "
+    "1 custom name per {fc} days.\n"
     "💎 <b>Premium</b>: {pa} addresses, {pe} days expiry, unlimited mails, Gmail/Outlook/Hotmail, "
     "attachments, verify-link buttons, faster refresh, custom domain choice.\n\n"
     "⚠️ Never use temp mail for banking or important accounts."
@@ -52,6 +53,36 @@ _last_refresh = {}
 def clean_username(s: str) -> str:
     s = (s or "").strip().lower()
     return s if re.fullmatch(r"[a-z0-9._-]{3,24}(@[a-z0-9.-]{4,30})?", s) else ""
+
+
+def upgrade_kb() -> Kb:
+    return Kb(inline_keyboard=[[Btn(text="💎 Get Premium", callback_data="buy_premium")]])
+
+
+async def daily_block(uid: int):
+    """Free users: max N new addresses per rolling 24 hours. Returns a message or None."""
+    n, oldest = await db.created_since(uid, time.time() - 86400)
+    if n >= config.FREE_DAILY_ADDRESSES:
+        return (
+            f"⛔ <b>Daily limit reached</b>\nFree plan allows {config.FREE_DAILY_ADDRESSES} new addresses "
+            f"per 24 hours.\n\n⏳ You can create the next one in <b>{left((oldest or time.time()) + 86400)}</b>.\n"
+            "💎 Or get Premium for unlimited addresses."
+        )
+    return None
+
+
+async def custom_block(uid: int):
+    """Free users: one custom name per N days. Returns a message or None."""
+    u = await db.get_user(uid)
+    used = (u or {}).get("custom_used")
+    if used and time.time() < used + config.FREE_CUSTOM_DAYS * 86400:
+        return (
+            f"🔒 <b>Custom name limit</b>\nFree plan allows only 1 custom name every "
+            f"{config.FREE_CUSTOM_DAYS} days.\n\n⏳ Next custom name in "
+            f"<b>{left(used + config.FREE_CUSTOM_DAYS * 86400)}</b>.\n"
+            "💎 Premium = unlimited custom names. (You can still use 📧 New Email without a name.)"
+        )
+    return None
 
 
 async def safe_edit(c: CallbackQuery, text: str, kb=None):
@@ -102,7 +133,7 @@ async def start(m: Message, command: CommandObject, is_new_user: bool = False):
             await grant_premium(ref, config.REF_REWARD_DAYS)
             try:
                 await m.bot.send_message(
-                    ref, f"🎉 New referral! +{config.REF_REWARD_DAYS} day Premium added to your account."
+                    ref, f"🎉 New referral! +{config.REF_REWARD_DAYS} days Premium added to your account."
                 )
             except Exception:
                 pass
@@ -113,8 +144,8 @@ async def start(m: Message, command: CommandObject, is_new_user: bool = False):
 async def help_(m: Message):
     await m.answer(
         HELP.format(
-            fa=config.FREE_MAX_ADDRESSES, fe=config.FREE_EXPIRY_MIN, fd=config.FREE_DAILY_MAILS,
-            pa=config.PREMIUM_MAX_ADDRESSES, pe=config.PREMIUM_EXPIRY_HOURS // 24,
+            fda=config.FREE_DAILY_ADDRESSES, fe=config.FREE_EXPIRY_MIN, fd=config.FREE_DAILY_MAILS,
+            fc=config.FREE_CUSTOM_DAYS, pa=config.PREMIUM_MAX_ADDRESSES, pe=config.PREMIUM_EXPIRY_HOURS // 24,
         ),
         reply_markup=MAIN_KB,
     )
@@ -154,13 +185,24 @@ async def cmd_new(m: Message, bot: Bot, command: CommandObject | None = None):
             reply_markup=Kb(inline_keyboard=[[Btn(text="Join channel", url=f"https://t.me/{ch}")]]),
         )
         return
+    if not prem and (msg := await daily_block(uid)):
+        await m.answer(msg, reply_markup=upgrade_kb())
+        return
     raw = (command.args or "") if command else ""
     username = clean_username(raw)
     if raw and not username:
         await m.answer("❌ Name must be 3-24 chars: letters, numbers, dot, dash, underscore.")
         return
+    if username and not prem and (msg := await custom_block(uid)):
+        await m.answer(msg, reply_markup=upgrade_kb())
+        return
     text = "Choose email type:"
-    text += f"\nCustom name: <code>{esc(username)}</code>" if username else "\n💡 Tip: /new myname for a custom name"
+    if username:
+        text += f"\nCustom name: <code>{esc(username)}</code>"
+        if not prem:
+            text += f"\n(Free plan: 1 custom name per {config.FREE_CUSTOM_DAYS} days)"
+    else:
+        text += "\n💡 Tip: /new myname for a custom name"
     await m.answer(text, reply_markup=await providers_kb(prem, username))
 
 
@@ -178,15 +220,19 @@ async def cb_new(c: CallbackQuery):
         await c.answer("🔒 Premium feature. Tap 💎 Premium to unlock.", show_alert=True)
         return
     if await db.count_active(uid) >= lim.max_addresses:
-        await c.answer(
-            f"Limit reached ({lim.max_addresses} active addresses). Delete one in 📋 My Emails"
-            + ("" if prem else " or upgrade to Premium."),
-            show_alert=True,
+        await c.answer()
+        await c.message.answer(
+            f"⛔ You already have {lim.max_addresses} active addresses.\n"
+            "Delete one in 📋 My Emails" + ("." if prem else " or get Premium for more."),
+            reply_markup=None if prem else upgrade_kb(),
         )
         return
-    if not prem and await db.created_last_hour(uid) >= config.FREE_CREATE_PER_HOUR:
-        await c.answer("Too many new emails this hour. Please wait a bit or go Premium.", show_alert=True)
-        return
+    if not prem:
+        msg = await daily_block(uid) or (await custom_block(uid) if username else None)
+        if msg:
+            await c.answer()
+            await c.message.answer(msg, reply_markup=upgrade_kb())
+            return
     await c.answer("Creating…")
 
     expires = time.time() + lim.expiry
@@ -206,6 +252,8 @@ async def cb_new(c: CallbackQuery):
         await c.message.answer("❌ Could not create an address, please try again.")
         return
 
+    if username and not prem:
+        await db.mark_custom_used(uid)
     note = ""
     if box.provider in ("onesec", "guerrilla"):
         note = "\n\n⚠️ Public inbox: anyone who knows this address can read it. Use random names."
@@ -378,9 +426,16 @@ async def cmd_profile(m: Message):
         "💎 Premium (admin)" if prem else "🆓 Free"
     )
     daily = "unlimited" if lim.daily_mails is None else f"{used}/{lim.daily_mails}"
+    if prem:
+        new_addr, custom = "unlimited", "unlimited"
+    else:
+        n, _ = await db.created_since(uid, time.time() - 86400)
+        new_addr = f"{n}/{lim.daily_addresses} (last 24h)"
+        custom = "available" if not await custom_block(uid) else "used (1 per 30 days)"
     await m.answer(
         f"👤 <b>Profile</b>\n\nID: <code>{uid}</code>\nPlan: {plan}\n"
-        f"Addresses: {await db.count_active(uid)}/{lim.max_addresses}\n"
+        f"Active addresses: {await db.count_active(uid)}/{lim.max_addresses}\n"
+        f"New addresses: {new_addr}\nCustom name: {custom}\n"
         f"Mails today: {daily}\nReferrals: {u.get('ref_count', 0)}"
         + ("" if prem else "\n\n💎 Upgrade: /premium")
     )
@@ -392,7 +447,7 @@ async def cmd_invite(m: Message):
     me = await m.bot.me()
     link = f"https://t.me/{me.username}?start=ref_{m.from_user.id}"
     reward = (
-        f"Every friend who joins gives you +{config.REF_REWARD_DAYS} day Premium (max {config.REF_MAX})."
+        f"Every friend who joins gives you +{config.REF_REWARD_DAYS} days Premium (max {config.REF_MAX} friends)."
         if config.REF_REWARD_DAYS else "Share the bot with your friends!"
     )
     await m.answer(f"🎁 <b>Invite friends</b>\n\n{reward}\n\nYour link:\n{link}")
