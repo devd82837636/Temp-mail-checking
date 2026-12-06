@@ -9,8 +9,9 @@ from aiogram.types import InlineKeyboardButton as Btn
 from aiogram.types import InlineKeyboardMarkup as Kb
 from aiogram.types import KeyboardButton, Message, ReplyKeyboardMarkup
 
-from .. import config, db, limits, poller
+from .. import config, db, dbx, limits, poller
 from ..fmt import esc, left, mail_text, sender_name, short
+from ..i18n import CREDIT, t
 from ..limits import is_user_premium
 from ..mail import manager
 from ..mail.base import MailError
@@ -27,26 +28,6 @@ MAIN_KB = ReplyKeyboardMarkup(
     resize_keyboard=True,
 )
 
-WELCOME = (
-    "👋 <b>Welcome to Temp Mail Bot</b>\n\n"
-    "Get a disposable email in one tap. Mails (and OTP codes) arrive right here in Telegram.\n\n"
-    "📧 <b>New Email</b> - create an address\n"
-    "📥 <b>Inbox</b> - read your mails\n"
-    "💎 <b>Premium</b> - unlimited addresses, Gmail/Outlook/Hotmail, attachments\n\n"
-    "Tip: <code>/new myname</code> for a custom name."
-)
-
-HELP = (
-    "ℹ️ <b>Help</b>\n\n"
-    "/new [name] - create email\n/inbox - current inbox\n/my - all your emails\n"
-    "/domains - available domains\n/profile - plan &amp; usage\n/premium - upgrade\n/invite - referral link\n\n"
-    "🆓 <b>Free</b>: {fda} new addresses/day, {fe} min expiry, {fd} mails/day, OTP detection, "
-    "1 custom name per {fc} days.\n"
-    "💎 <b>Premium</b>: {pa} addresses, {pe} days expiry, unlimited mails, Gmail/Outlook/Hotmail, "
-    "attachments, verify-link buttons, faster refresh, custom domain choice.\n\n"
-    "⚠️ Never use temp mail for banking or important accounts."
-)
-
 _last_refresh = {}
 
 
@@ -59,29 +40,22 @@ def upgrade_kb() -> Kb:
     return Kb(inline_keyboard=[[Btn(text="💎 Get Premium", callback_data="buy_premium")]])
 
 
-async def daily_block(uid: int):
+async def daily_block(uid: int, lang: str = "en"):
     """Free users: max N new addresses per rolling 24 hours. Returns a message or None."""
     n, oldest = await db.created_since(uid, time.time() - 86400)
     if n >= config.FREE_DAILY_ADDRESSES:
-        return (
-            f"⛔ <b>Daily limit reached</b>\nFree plan allows {config.FREE_DAILY_ADDRESSES} new addresses "
-            f"per 24 hours.\n\n⏳ You can create the next one in <b>{left((oldest or time.time()) + 86400)}</b>.\n"
-            "💎 Or get Premium for unlimited addresses."
-        )
+        return t(lang, "daily_block", n=config.FREE_DAILY_ADDRESSES,
+                 left=left((oldest or time.time()) + 86400))
     return None
 
 
-async def custom_block(uid: int):
+async def custom_block(uid: int, lang: str = "en"):
     """Free users: one custom name per N days. Returns a message or None."""
     u = await db.get_user(uid)
     used = (u or {}).get("custom_used")
     if used and time.time() < used + config.FREE_CUSTOM_DAYS * 86400:
-        return (
-            f"🔒 <b>Custom name limit</b>\nFree plan allows only 1 custom name every "
-            f"{config.FREE_CUSTOM_DAYS} days.\n\n⏳ Next custom name in "
-            f"<b>{left(used + config.FREE_CUSTOM_DAYS * 86400)}</b>.\n"
-            "💎 Premium = unlimited custom names. (You can still use 📧 New Email without a name.)"
-        )
+        return t(lang, "custom_block", days=config.FREE_CUSTOM_DAYS,
+                 left=left(used + config.FREE_CUSTOM_DAYS * 86400))
     return None
 
 
@@ -92,11 +66,23 @@ async def safe_edit(c: CallbackQuery, text: str, kb=None):
         pass
 
 
+async def sponsor():
+    """(channel id or @name, join url). Admin can change it with /addsponsor."""
+    ident = await dbx.get_setting("force_join", None)
+    if ident is None:
+        ident = config.FORCE_JOIN
+    url = await dbx.get_setting("force_join_url", "")
+    if not url and ident.startswith("@"):
+        url = f"https://t.me/{ident[1:]}"
+    return ident, url
+
+
 async def joined(bot: Bot, uid: int) -> bool:
-    if not config.FORCE_JOIN:
+    ident, _ = await sponsor()
+    if not ident:
         return True
     try:
-        m = await bot.get_chat_member(config.FORCE_JOIN, uid)
+        m = await bot.get_chat_member(ident, uid)
         return m.status in ("member", "administrator", "creator")
     except Exception:
         return True  # never lock users out because of a bad config
@@ -125,7 +111,7 @@ async def current_address(uid: int):
 
 # ---------------------------------------------------------------- start / help
 @router.message(CommandStart())
-async def start(m: Message, command: CommandObject, is_new_user: bool = False):
+async def start(m: Message, command: CommandObject, is_new_user: bool = False, lang: str = "en"):
     arg = command.args or ""
     if is_new_user and arg.startswith("ref_") and arg[4:].isdigit() and config.REF_REWARD_DAYS:
         ref = int(arg[4:])
@@ -137,16 +123,16 @@ async def start(m: Message, command: CommandObject, is_new_user: bool = False):
                 )
             except Exception:
                 pass
-    await m.answer(WELCOME, reply_markup=MAIN_KB)
+    await m.answer(t(lang, "welcome") + "\n\n" + CREDIT, reply_markup=MAIN_KB)
 
 
 @router.message(Command("help"))
-async def help_(m: Message):
+async def help_(m: Message, lang: str = "en"):
     await m.answer(
-        HELP.format(
+        t(lang, "help",
             fda=config.FREE_DAILY_ADDRESSES, fe=config.FREE_EXPIRY_MIN, fd=config.FREE_DAILY_MAILS,
             fc=config.FREE_CUSTOM_DAYS, pa=config.PREMIUM_MAX_ADDRESSES, pe=config.PREMIUM_EXPIRY_HOURS // 24,
-        ),
+        ) + "\n\n" + CREDIT,
         reply_markup=MAIN_KB,
     )
 
@@ -175,17 +161,17 @@ async def providers_kb(prem: bool, username: str) -> Kb:
 
 @router.message(Command("new"))
 @router.message(F.text == "📧 New Email")
-async def cmd_new(m: Message, bot: Bot, command: CommandObject | None = None):
+async def cmd_new(m: Message, bot: Bot, command: CommandObject | None = None, lang: str = "en"):
     uid = m.from_user.id
     prem = await is_user_premium(uid)
     if not prem and not await joined(bot, uid):
-        ch = config.FORCE_JOIN.lstrip("@")
+        _, url = await sponsor()
         await m.answer(
             "📢 Please join our channel to use the free plan, then tap 📧 New Email again.",
-            reply_markup=Kb(inline_keyboard=[[Btn(text="Join channel", url=f"https://t.me/{ch}")]]),
+            reply_markup=Kb(inline_keyboard=[[Btn(text="Join channel", url=url)]]) if url else None,
         )
         return
-    if not prem and (msg := await daily_block(uid)):
+    if not prem and (msg := await daily_block(uid, lang)):
         await m.answer(msg, reply_markup=upgrade_kb())
         return
     raw = (command.args or "") if command else ""
@@ -193,7 +179,7 @@ async def cmd_new(m: Message, bot: Bot, command: CommandObject | None = None):
     if raw and not username:
         await m.answer("❌ Name must be 3-24 chars: letters, numbers, dot, dash, underscore.")
         return
-    if username and not prem and (msg := await custom_block(uid)):
+    if username and not prem and (msg := await custom_block(uid, lang)):
         await m.answer(msg, reply_markup=upgrade_kb())
         return
     text = "Choose email type:"
@@ -207,7 +193,7 @@ async def cmd_new(m: Message, bot: Bot, command: CommandObject | None = None):
 
 
 @router.callback_query(F.data.startswith("new:"))
-async def cb_new(c: CallbackQuery):
+async def cb_new(c: CallbackQuery, lang: str = "en"):
     _, provider, username = (c.data.split(":", 2) + [""])[:3]
     uid = c.from_user.id
     prem = await is_user_premium(uid)
@@ -228,7 +214,7 @@ async def cb_new(c: CallbackQuery):
         )
         return
     if not prem:
-        msg = await daily_block(uid) or (await custom_block(uid) if username else None)
+        msg = await daily_block(uid, lang) or (await custom_block(uid, lang) if username else None)
         if msg:
             await c.answer()
             await c.message.answer(msg, reply_markup=upgrade_kb())
@@ -255,14 +241,15 @@ async def cb_new(c: CallbackQuery):
     if username and not prem:
         await db.mark_custom_used(uid)
     note = ""
-    if box.provider in ("onesec", "guerrilla"):
+    if box.provider in manager.PUBLIC_INBOX:
         note = "\n\n⚠️ Public inbox: anyone who knows this address can read it. Use random names."
     if box.provider in manager.IMAP_KEYS:
         note = "\n\nℹ️ Use this exact address (aliases land in one shared inbox)."
+    if box.provider == "mailtm":
+        note += "\n\n" + CREDIT
     await safe_edit(
         c,
-        f"✅ <b>Your temp email is ready</b>\n\n<code>{esc(box.address)}</code>\n\n"
-        f"⏳ Expires in {left(expires)}\nTap the address to copy. Mails arrive here automatically.{note}",
+        t(lang, "ready", addr=esc(box.address), left=left(expires), note=note),
         Kb(inline_keyboard=[[
             Btn(text="📥 Inbox", callback_data=f"inbox:{aid}"),
             Btn(text="⏱ Extend", callback_data=f"extend:{aid}"),
@@ -295,10 +282,10 @@ async def render_inbox(a: dict):
 
 @router.message(Command("inbox"))
 @router.message(F.text == "📥 Inbox")
-async def cmd_inbox(m: Message):
+async def cmd_inbox(m: Message, lang: str = "en"):
     a = await current_address(m.from_user.id)
     if not a:
-        await m.answer("You have no active email. Tap 📧 New Email.")
+        await m.answer(t(lang, "no_email"))
         return
     text, kb = await render_inbox(a)
     await m.answer(text, reply_markup=kb)
