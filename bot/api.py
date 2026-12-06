@@ -1,0 +1,80 @@
+"""Small REST API for Premium users (X-API-Key header)."""
+import time
+
+from aiohttp import web
+
+from . import db, dbx
+from .limits import for_user, is_user_premium
+from .mail import manager
+from .mail.base import MailError
+
+_hits = {}  # user_id -> [timestamps]
+
+
+async def _auth(request) -> int:
+    key = request.headers.get("X-API-Key", "")
+    uid = await dbx.user_by_key(key) if key else None
+    if not uid:
+        raise web.HTTPUnauthorized(text="invalid api key")
+    if not await is_user_premium(uid):
+        raise web.HTTPPaymentRequired(text="premium required")
+    now = time.time()
+    hits = [t for t in _hits.get(uid, []) if now - t < 60]
+    if len(hits) >= 30:
+        raise web.HTTPTooManyRequests(text="rate limit: 30 requests per minute")
+    hits.append(now)
+    _hits[uid] = hits
+    return uid
+
+
+async def new_address(request):
+    uid = await _auth(request)
+    lim = for_user(True)
+    if await db.count_active(uid) >= lim.max_addresses:
+        raise web.HTTPConflict(text="address limit reached")
+    expires = time.time() + lim.expiry
+    for _ in range(5):
+        try:
+            box = await manager.create_mailbox("auto")
+        except MailError as e:
+            raise web.HTTPServiceUnavailable(text=str(e))
+        try:
+            aid = await db.add_address(uid, box.address, box.provider, box.secret, expires)
+            return web.json_response({"id": aid, "address": box.address, "expires": int(expires)})
+        except db.IntegrityError:
+            continue
+    raise web.HTTPServiceUnavailable(text="could not create address")
+
+
+async def _owned(uid, address):
+    for a in await db.find_active_by_address(address):
+        if a["user_id"] == uid:
+            return a
+    raise web.HTTPNotFound(text="address not found")
+
+
+async def inbox(request):
+    uid = await _auth(request)
+    a = await _owned(uid, request.query.get("address", ""))
+    msgs = await db.list_messages(a["id"], 50)
+    return web.json_response({"address": a["address"], "messages": msgs})
+
+
+async def message(request):
+    uid = await _auth(request)
+    try:
+        mid = int(request.match_info["id"])
+    except ValueError:
+        raise web.HTTPBadRequest(text="bad id")
+    mm = await db.get_message(mid)
+    a = await db.get_address(mm["addr_id"]) if mm else None
+    if not mm or not a or a["user_id"] != uid:
+        raise web.HTTPNotFound(text="message not found")
+    mm.pop("hidden", None)
+    return web.json_response(mm)
+
+
+def add_routes(app: web.Application):
+    app.router.add_post("/api/v1/address", new_address)
+    app.router.add_get("/api/v1/inbox", inbox)
+    app.router.add_get("/api/v1/message/{id}", message)
