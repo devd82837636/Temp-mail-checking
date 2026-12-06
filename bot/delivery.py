@@ -12,6 +12,11 @@ from .fmt import mail_text, short
 from .mail.base import Mail
 from .mail.textutil import find_otp
 
+try:
+    from aiogram.types import CopyTextButton
+except ImportError:  # very old aiogram
+    CopyTextButton = None
+
 log = logging.getLogger(__name__)
 
 
@@ -48,13 +53,16 @@ async def deliver(bot: Bot, addr: dict, mail: Mail, premium: bool) -> bool:
         text += "\n🔗 Verify-link buttons - 🔒 Premium"
 
     rows = [[Btn(text="📖 Open full mail", callback_data=f"msg:{mid}")]]
+    copy_rows = []
+    if otp and CopyTextButton:
+        copy_rows = [[Btn(text=f"📋 Copy {otp}", copy_text=CopyTextButton(text=otp))]]
     link_rows = []
     if premium:
         for u in mail.links[:3]:
             link_rows.append([Btn(text="🔗 " + short(u.split("://", 1)[-1], 40), url=u)])
     try:
         try:
-            await bot.send_message(uid, text, reply_markup=Kb(inline_keyboard=rows + link_rows))
+            await bot.send_message(uid, text, reply_markup=Kb(inline_keyboard=copy_rows + rows + link_rows))
         except TelegramBadRequest:  # a bad URL must never block the mail itself
             await bot.send_message(uid, text, reply_markup=Kb(inline_keyboard=rows))
         if premium:
