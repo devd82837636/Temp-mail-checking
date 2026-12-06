@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS users (
   user_id INTEGER PRIMARY KEY, username TEXT, first_name TEXT, joined INTEGER,
   banned INTEGER DEFAULT 0, current_addr INTEGER,
   daily_date TEXT, daily_count INTEGER DEFAULT 0, limit_notified TEXT,
-  ref_by INTEGER, ref_count INTEGER DEFAULT 0
+  ref_by INTEGER, ref_count INTEGER DEFAULT 0, custom_used INTEGER
 );
 CREATE TABLE IF NOT EXISTS addresses (
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, address TEXT, provider TEXT,
@@ -53,6 +53,10 @@ async def init():
     async with aiosqlite.connect(config.DB_PATH, timeout=30) as db:
         await db.execute("PRAGMA journal_mode=WAL")
         await db.executescript(SCHEMA)
+        try:  # upgrade older databases
+            await db.execute("ALTER TABLE users ADD COLUMN custom_used INTEGER")
+        except Exception:
+            pass
         await db.commit()
 
 
@@ -147,13 +151,18 @@ async def count_active(uid) -> int:
     return r["c"]
 
 
-async def created_last_hour(uid) -> int:
+async def created_since(uid, since):
+    """(how many addresses the user created after `since`, time of the oldest of them)"""
     r = await _run(
-        "SELECT COUNT(*) c FROM addresses WHERE user_id=? AND created>?",
-        (uid, int(time.time()) - 3600),
+        "SELECT COUNT(*) c, MIN(created) o FROM addresses WHERE user_id=? AND created>?",
+        (uid, int(since)),
         "one",
     )
-    return r["c"]
+    return r["c"], r["o"]
+
+
+async def mark_custom_used(uid):
+    await _run("UPDATE users SET custom_used=? WHERE user_id=?", (int(time.time()), uid))
 
 
 async def deactivate(aid):
