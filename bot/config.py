@@ -25,8 +25,8 @@ BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 ADMIN_IDS = [int(x) for x in _list("ADMIN_IDS") if x.lstrip("-").isdigit()]
 DB_PATH = os.getenv("DB_PATH", "data/bot.db")
 PORT = _int("PORT", 8080)
-SUPPORT_USERNAME = os.getenv("SUPPORT_USERNAME", "")
-FORCE_JOIN = os.getenv("FORCE_JOIN", "").strip()
+SUPPORT_USERNAME = os.getenv("SUPPORT_USERNAME", "")  # e.g. @yourname
+FORCE_JOIN = os.getenv("FORCE_JOIN", "").strip()  # e.g. @yourchannel (bot must be admin there)
 
 # ---- payments ----
 UPI_ID = os.getenv("UPI_ID", "yourname@upi")
@@ -37,19 +37,20 @@ OWN_DOMAINS = [d.lower() for d in _list("OWN_DOMAINS")]
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "")
 
 # ---- free / premium limits ----
-FREE_MAX_ADDRESSES = _int("FREE_MAX_ADDRESSES", 3)
+FREE_MAX_ADDRESSES = _int("FREE_MAX_ADDRESSES", 3)  # active at the same time
+FREE_DAILY_ADDRESSES = _int("FREE_DAILY_ADDRESSES", 3)  # new addresses per 24 hours
 FREE_EXPIRY_MIN = _int("FREE_EXPIRY_MIN", 60)
-FREE_DAILY_MAILS = _int("FREE_DAILY_MAILS", 20)
+FREE_DAILY_MAILS = _int("FREE_DAILY_MAILS", 10)
+FREE_CUSTOM_DAYS = _int("FREE_CUSTOM_DAYS", 30)  # one custom name per this many days
 FREE_EXTENDS = _int("FREE_EXTENDS", 1)
 FREE_EXTEND_MIN = _int("FREE_EXTEND_MIN", 30)
-FREE_CREATE_PER_HOUR = _int("FREE_CREATE_PER_HOUR", 10)
 PREMIUM_MAX_ADDRESSES = _int("PREMIUM_MAX_ADDRESSES", 50)
-PREMIUM_EXPIRY_HOURS = _int("PREMIUM_EXPIRY_HOURS", 720)
-REF_REWARD_DAYS = _int("REF_REWARD_DAYS", 1)
+PREMIUM_EXPIRY_HOURS = _int("PREMIUM_EXPIRY_HOURS", 720)  # 30 days
+REF_REWARD_DAYS = _int("REF_REWARD_DAYS", 3)  # 0 disables referral rewards
 REF_MAX = _int("REF_MAX", 30)
 
 # ---- polling / backup ----
-POLL_TICK = _int("POLL_TICK", 5)
+POLL_TICK = _int("POLL_TICK", 5)  # seconds; premium polled every tick, free every 3rd
 BACKUP_HOURS = _int("BACKUP_HOURS", 6)
 
 
@@ -58,7 +59,7 @@ def _acc(prefix, host):
     user = os.getenv(f"{prefix}_USER", "").strip().lower()
     pw = os.getenv(f"{prefix}_PASSWORD", "").strip()
     if prefix == "GMAIL":
-        pw = pw.replace(" ", "")
+        pw = pw.replace(" ", "")  # app passwords are shown with spaces
     if user and pw and "@" in user:
         return {"user": user, "password": pw, "host": os.getenv(f"{prefix}_IMAP_HOST", host)}
     return None
