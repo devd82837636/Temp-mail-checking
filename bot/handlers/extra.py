@@ -15,7 +15,7 @@ from aiogram.types import InlineKeyboardMarkup as Kb
 
 from .. import config, db, dbx, i18n
 from ..fmt import esc, mail_text
-from ..limits import is_user_premium
+from ..limits import API_QUOTA, has_tier, is_user_premium, user_tier
 from ..mail import manager
 from ..mail.textutil import extract_links
 from .user import current_address, upgrade_kb
@@ -126,27 +126,87 @@ async def cmd_export(m: Message, command: CommandObject):
 @router.message(Command("apikey"))
 async def cmd_apikey(m: Message, command: CommandObject):
     uid = m.from_user.id
-    if not await is_user_premium(uid):
-        await m.answer("🔒 API access is a Premium feature.", reply_markup=upgrade_kb())
+    if not await has_tier(uid, "pro"):
+        await m.answer(
+            "🔒 API access is included in <b>Pro Premium</b> (₹199/mo) and <b>Business</b> (₹499/mo).",
+            reply_markup=upgrade_kb(),
+        )
         return
+    tier = await user_tier(uid)
+    q = API_QUOTA[tier]
     key = await dbx.get_api_key(uid)
     if not key or (command.args or "").strip().lower() == "new":
         key = await dbx.new_api_key(uid)
+    day, mon = await dbx.api_usage_now(uid)
+    limit_line = f"{q['daily']} calls/day" + (f", {q['monthly']}/month" if q["monthly"] else "")
     base = os.getenv("PUBLIC_URL", "https://YOUR-APP.onrender.com")
     await m.answer(
         f"🔑 <b>Your API key</b>\n<code>{key}</code>\n\nKeep it secret. /apikey new creates a new one.\n\n"
-        f"<b>Endpoints</b> (header <code>X-API-Key</code>, 30 requests/min)\n"
+        f"<b>Your limits</b>: {limit_line}, {q['per_min']} requests/min, {q['new_per_hour']} new addresses/hour\n"
+        f"<b>Used</b>: {day} today, {mon} this month\n\n"
+        f"<b>Endpoints</b> (header <code>X-API-Key</code>)\n"
         f"POST {base}/api/v1/address\n"
         f"GET {base}/api/v1/inbox?address=EMAIL\n"
         f"GET {base}/api/v1/message/ID"
     )
 
 
+# ---------------------------------------------------------------- support (Business = priority)
+_last_support = {}
+
+
+@router.message(Command("support"))
+async def cmd_support(m: Message, command: CommandObject):
+    uid = m.from_user.id
+    text = (command.args or "").strip()
+    if not text:
+        extra = f"\nOr contact {esc(config.SUPPORT_USERNAME)}" if config.SUPPORT_USERNAME else ""
+        await m.answer(
+            "🆘 <b>Support</b>\nSend: <code>/support your message</code>\n"
+            "Business plan messages are answered first." + extra
+        )
+        return
+    now = time.time()
+    if now - _last_support.get(uid, 0) < 60:
+        await m.answer("Please wait a minute before sending another message.")
+        return
+    _last_support[uid] = now
+    tier = await user_tier(uid)
+    tag = {"business": "🔴 PRIORITY (Business)", "pro": "🟠 Pro", "basic": "🟡 Basic Premium"}.get(tier, "⚪ Free")
+    body = (
+        f"🆘 {tag}\nFrom: {esc(m.from_user.full_name)} (<code>{uid}</code>)\n\n{esc(text[:1500])}\n\n"
+        f"Reply with: /reply {uid} your message"
+    )
+    sent = 0
+    for a in config.ADMIN_IDS:
+        try:
+            await m.bot.send_message(a, body)
+            sent += 1
+        except Exception:
+            pass
+    await m.answer("✅ Your message was sent to support." if sent else "Support is not available right now.")
+
+
+@router.message(Command("reply"))
+async def cmd_reply(m: Message, bot: Bot, command: CommandObject):
+    if not is_admin(m):
+        return
+    parts = (command.args or "").split(maxsplit=1)
+    if len(parts) < 2 or not parts[0].isdigit():
+        await m.answer("Usage: /reply user_id your message")
+        return
+    try:
+        await bot.send_message(int(parts[0]), f"💬 <b>Support reply</b>\n\n{esc(parts[1])}")
+        await m.answer("✅ Sent.")
+    except Exception:
+        await m.answer("❌ Could not send (user may have blocked the bot).")
+
+
 # ---------------------------------------------------------------- admin extras
 ADMIN_HELP = (
     "🛠 <b>Admin</b>\n\n/stats\n/broadcast text (or reply to a message)\n/ban id\n/unban id\n"
-    "/userinfo id\n/give id days\n/revoke id\n/refund user_id charge_id\n"
-    "/providerhealth\n/addsponsor @channel (or off)\n/api_keys\n/backup\n"
+    "/userinfo id\n/give id days [basic|pro|business]\n/revoke id\n/refund user_id charge_id\n"
+    "/providerhealth\n/addsponsor @channel (or off)\n/api_keys\n/reply user_id text\n/backup\n"
     "/restore (reply to a backup file)"
 )
 
