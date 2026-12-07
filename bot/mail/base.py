@@ -1,5 +1,7 @@
 from dataclasses import dataclass, field
 
+from .textutil import clean_body
+
 
 class MailError(Exception):
     """Friendly error that can be shown to the user."""
@@ -22,6 +24,9 @@ class Mail:
     attachments: list = field(default_factory=list)  # [(filename, bytes | None)]
     links: list = field(default_factory=list)
     recipients: list = field(default_factory=list)
+
+    def __post_init__(self):
+        self.body = clean_body(self.body)  # never show raw HTML to users
 
 
 class Provider:
