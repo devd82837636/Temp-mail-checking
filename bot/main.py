@@ -11,7 +11,7 @@ from aiogram.types import BotCommand
 from aiohttp import web
 
 from . import api, config, db, dbx, poller, webhook
-from .handlers import admin, extra, user
+from .handlers import admin, extra, sponsor, user
 from .payments import init_payments_db
 from .payments import router as payments_router
 
@@ -73,21 +73,28 @@ async def main():
     dp = Dispatcher(storage=MemoryStorage())
     dp.update.outer_middleware(AccessMiddleware())
     dp.message.outer_middleware(ThrottleMiddleware(3.0))
-    dp.include_router(extra.router)  # first: its /admin help replaces the old one
+    dp.include_router(sponsor.router)  # force-subscribe + join requests
+    dp.include_router(extra.router)  # its /admin help replaces the old one in admin.py
     dp.include_router(admin.router)
     dp.include_router(user.router)
     dp.include_router(payments_router)  # keep last: it has the UPI screenshot state handlers
 
     await bot.set_my_commands([
-        BotCommand(command="new", description="Create a temp email"),
-        BotCommand(command="inbox", description="Open inbox"),
-        BotCommand(command="read", description="Read a mail (/read 1)"),
-        BotCommand(command="my", description="Your emails"),
-        BotCommand(command="premium", description="Upgrade to Premium"),
-        BotCommand(command="profile", description="Plan and usage"),
-        BotCommand(command="invite", description="Invite friends"),
-        BotCommand(command="lang", description="Language / भाषा"),
-        BotCommand(command="help", description="Help"),
+        BotCommand(command="start", description="🚀 Start the bot / Main Menu"),
+        BotCommand(command="help", description="❓ How to use this bot"),
+        BotCommand(command="new", description="📧 Generate a new temp email"),
+        BotCommand(command="inbox", description="📥 Check your inbox messages"),
+        BotCommand(command="delete", description="🗑️ Delete current email address"),
+        BotCommand(command="read", description="📖 Read a specific message"),
+        BotCommand(command="my", description="👤 Show your active mailboxes"),
+        BotCommand(command="premium", description="👑 Buy Premium (UPI/Stars)"),
+        BotCommand(command="profile", description="📊 View your profile and usage stats"),
+        BotCommand(command="invite", description="🔗 Get your referral link"),
+        BotCommand(command="lang", description="🌐 Change language (Hindi/English)"),
+        BotCommand(command="domains", description="🌍 List available email domains"),
+        BotCommand(command="apikey", description="🔑 Get your Developer API Key (Pro/Business)"),
+        BotCommand(command="export", description="📤 Export mailbox data (Premium)"),
+        BotCommand(command="admin", description="⚙️ Admin Panel (Owner Only)"),
     ])
 
     app = webhook.make_app(bot)
