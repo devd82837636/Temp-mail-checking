@@ -16,7 +16,7 @@ from ..limits import has_tier, is_user_premium
 from ..mail import manager
 from ..mail.base import MailError
 from ..payments import TIER_NAME, _show_plans, get_plan, grant_premium
-from .sponsor import get_sponsor, is_joined
+from .sponsor import gate
 
 router = Router()
 
@@ -143,23 +143,11 @@ async def providers_kb(prem: bool, username: str) -> Kb:
 async def cmd_new(m: Message, bot: Bot, command: CommandObject | None = None, lang: str = "en"):
     uid = m.from_user.id
     prem = await is_user_premium(uid)
-    if not prem and not await is_joined(bot, uid):
-        sp = await get_sponsor()
-        if sp["mode"] == "request":
-            text = (
-                "📢 To use the free plan, send a join request to our channel: tap the button, then "
-                "<b>Request to join</b>. You do not need to wait for approval - I unlock the bot as "
-                "soon as I see your request."
-            )
-            label = "Send join request"
-        else:
-            text = "📢 Please join our channel to use the free plan, then tap 📧 New Email again."
-            label = "Join channel"
-        await m.answer(
-            text,
-            reply_markup=Kb(inline_keyboard=[[Btn(text=label, url=sp["url"])]]) if sp["url"] else None,
-        )
-        return
+    if not prem:
+        g = await gate(bot, uid, lang)  # force-subscribe (one or many channels)
+        if g:
+            await m.answer(g[0], reply_markup=g[1])
+            return
     if not prem and (msg := await daily_block(uid, lang)):
         await m.answer(msg, reply_markup=upgrade_kb())
         return
