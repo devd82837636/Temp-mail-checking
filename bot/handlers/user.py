@@ -16,6 +16,7 @@ from ..limits import has_tier, is_user_premium
 from ..mail import manager
 from ..mail.base import MailError
 from ..payments import TIER_NAME, _show_plans, get_plan, grant_premium
+from .sponsor import get_sponsor, is_joined
 
 router = Router()
 
@@ -64,28 +65,6 @@ async def safe_edit(c: CallbackQuery, text: str, kb=None):
         await c.message.edit_text(text, reply_markup=kb)
     except TelegramBadRequest:
         pass
-
-
-async def sponsor():
-    """(channel id or @name, join url). Admin can change it with /addsponsor."""
-    ident = await dbx.get_setting("force_join", None)
-    if ident is None:
-        ident = config.FORCE_JOIN
-    url = await dbx.get_setting("force_join_url", "")
-    if not url and ident.startswith("@"):
-        url = f"https://t.me/{ident[1:]}"
-    return ident, url
-
-
-async def joined(bot: Bot, uid: int) -> bool:
-    ident, _ = await sponsor()
-    if not ident:
-        return True
-    try:
-        m = await bot.get_chat_member(ident, uid)
-        return m.status in ("member", "administrator", "creator")
-    except Exception:
-        return True  # never lock users out because of a bad config
 
 
 async def owned_address(c: CallbackQuery, aid: int):
@@ -164,11 +143,21 @@ async def providers_kb(prem: bool, username: str) -> Kb:
 async def cmd_new(m: Message, bot: Bot, command: CommandObject | None = None, lang: str = "en"):
     uid = m.from_user.id
     prem = await is_user_premium(uid)
-    if not prem and not await joined(bot, uid):
-        _, url = await sponsor()
+    if not prem and not await is_joined(bot, uid):
+        sp = await get_sponsor()
+        if sp["mode"] == "request":
+            text = (
+                "📢 To use the free plan, send a join request to our channel: tap the button, then "
+                "<b>Request to join</b>. You do not need to wait for approval - I unlock the bot as "
+                "soon as I see your request."
+            )
+            label = "Send join request"
+        else:
+            text = "📢 Please join our channel to use the free plan, then tap 📧 New Email again."
+            label = "Join channel"
         await m.answer(
-            "📢 Please join our channel to use the free plan, then tap 📧 New Email again.",
-            reply_markup=Kb(inline_keyboard=[[Btn(text="Join channel", url=url)]]) if url else None,
+            text,
+            reply_markup=Kb(inline_keyboard=[[Btn(text=label, url=sp["url"])]]) if sp["url"] else None,
         )
         return
     if not prem and (msg := await daily_block(uid, lang)):
@@ -394,6 +383,28 @@ async def cb_del(c: CallbackQuery):
     await manager.delete_mailbox(a)
     await safe_edit(c, f"🗑 Deleted <code>{esc(a['address'])}</code>")
     await c.answer("Deleted")
+
+
+@router.message(Command("delete"))
+async def cmd_delete(m: Message, lang: str = "en"):
+    a = await current_address(m.from_user.id)
+    if not a:
+        await m.answer(t(lang, "no_email"))
+        return
+    kb = Kb(inline_keyboard=[[
+        Btn(text="🗑 Yes, delete", callback_data=f"del:{a['id']}"),
+        Btn(text="❌ Cancel", callback_data="delcancel"),
+    ]])
+    await m.answer(
+        f"Delete this email?\n<code>{esc(a['address'])}</code>\nThe address will stop receiving mails.",
+        reply_markup=kb,
+    )
+
+
+@router.callback_query(F.data == "delcancel")
+async def cb_delcancel(c: CallbackQuery):
+    await safe_edit(c, "Cancelled.")
+    await c.answer()
 
 
 # ---------------------------------------------------------------- misc
