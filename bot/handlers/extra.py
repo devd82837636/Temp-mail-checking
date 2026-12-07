@@ -204,10 +204,31 @@ async def cmd_reply(m: Message, bot: Bot, command: CommandObject):
 
 # ---------------------------------------------------------------- admin extras
 ADMIN_HELP = (
-    "🛠 <b>Admin</b>\n\n/stats\n/broadcast text (or reply to a message)\n/ban id\n/unban id\n"
-    "/userinfo id\n/give id days [basic|pro|business]\n/revoke id\n/refund user_id charge_id\n"
-    "/providerhealth\n/addsponsor @channel (or off)\n/api_keys\n/reply user_id text\n/backup\n"
-    "/restore (reply to a backup file)"
+    "⚙️ <b>Admin Panel</b>\n\n"
+    "📊 <b>Stats &amp; users</b>\n"
+    "/stats - Users, premium, addresses, mails, earnings\n"
+    "/userinfo id - Details of one user\n"
+    "/ban id - Block a user\n"
+    "/unban id - Unblock a user\n\n"
+    "💎 <b>Premium &amp; payments</b>\n"
+    "/give id days [basic|pro|business] - Give premium manually (use for UPI)\n"
+    "/revoke id - Remove a user's premium\n"
+    "/refund user_id charge_id - Refund a Stars payment\n"
+    "UPI payments: tap ✅ Approve / ❌ Reject under the screenshot\n\n"
+    "📣 <b>Messages</b>\n"
+    "/broadcast text - Send to all users (or reply to any message with /broadcast)\n"
+    "/reply user_id text - Answer a support message\n\n"
+    "📢 <b>Force-subscribe</b>\n"
+    "/addsponsor @channel - Users must join the channel\n"
+    "/addsponsor -100123... request - Join-request mode (requests stay pending)\n"
+    "/addsponsor off - Turn force-subscribe off\n"
+    "/requests [export] - Stored join requests (and their ids)\n"
+    "/approverequests [n] - Approve stored requests later (optional)\n\n"
+    "🔧 <b>System</b>\n"
+    "/providerhealth - Which mail providers are working\n"
+    "/api_keys - List all API keys\n"
+    "/backup - Send a database backup now\n"
+    "/restore - Reply to a backup file to restore it"
 )
 
 
@@ -232,38 +253,6 @@ async def providerhealth(m: Message):
         ok = manager.PROVIDERS[key].available()
         lines.append(f"{'🟢 configured' if ok else '⚪ not configured'}: <b>{key}</b>")
     await m.answer("\n".join(lines))
-
-
-@router.message(Command("addsponsor"))
-async def addsponsor(m: Message, bot: Bot, command: CommandObject):
-    if not is_admin(m):
-        return
-    arg = (command.args or "").strip()
-    current = await dbx.get_setting("force_join", None)
-    if current is None:
-        current = config.FORCE_JOIN
-    current = current or "off"
-    if not arg:
-        await m.answer(
-            f"Current sponsor channel: <code>{esc(current)}</code>\n\n"
-            "Set: /addsponsor @yourchannel (or the -100... id)\nTurn off: /addsponsor off\n"
-            "The bot must be an admin of that channel."
-        )
-        return
-    if arg.lower() == "off":
-        await dbx.set_setting("force_join", "")
-        await dbx.set_setting("force_join_url", "")
-        await m.answer("✅ Force-join is OFF.")
-        return
-    try:
-        chat = await bot.get_chat(arg)
-    except Exception:
-        await m.answer("❌ Channel not found. Add the bot as an admin there first, then try again.")
-        return
-    url = f"https://t.me/{chat.username}" if chat.username else (chat.invite_link or "")
-    await dbx.set_setting("force_join", str(chat.id))
-    await dbx.set_setting("force_join_url", url)
-    await m.answer(f"✅ Sponsor channel set: <b>{esc(chat.title or arg)}</b>\nUsers must join it to use the free plan.")
 
 
 @router.message(Command("api_keys"))
