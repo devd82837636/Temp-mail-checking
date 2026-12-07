@@ -1,37 +1,46 @@
-"""Small REST API for Premium users (X-API-Key header)."""
+"""REST API for Pro / Business users (X-API-Key header). Quotas protect the mail providers."""
 import time
 
 from aiohttp import web
 
 from . import db, dbx
-from .limits import for_user, is_user_premium
+from .limits import API_QUOTA, for_user, user_tier
 from .mail import manager
 from .mail.base import MailError
 
-_hits = {}  # user_id -> [timestamps]
+_hits = {}  # user_id -> [timestamps of the last minute]
 
 
-async def _auth(request) -> int:
+async def _auth(request):
     key = request.headers.get("X-API-Key", "")
     uid = await dbx.user_by_key(key) if key else None
     if not uid:
         raise web.HTTPUnauthorized(text="invalid api key")
-    if not await is_user_premium(uid):
-        raise web.HTTPPaymentRequired(text="premium required")
+    tier = await user_tier(uid)
+    if tier not in API_QUOTA:
+        raise web.HTTPPaymentRequired(text="API access needs the Pro or Business plan")
+    q = API_QUOTA[tier]
+
     now = time.time()
     hits = [t for t in _hits.get(uid, []) if now - t < 60]
-    if len(hits) >= 30:
-        raise web.HTTPTooManyRequests(text="rate limit: 30 requests per minute")
+    if len(hits) >= q["per_min"]:
+        raise web.HTTPTooManyRequests(text=f"rate limit: {q['per_min']} requests per minute")
+    ok, which = await dbx.api_hit(uid, q["daily"], q["monthly"])
+    if not ok:
+        raise web.HTTPTooManyRequests(text=f"{which} API quota reached")
     hits.append(now)
     _hits[uid] = hits
-    return uid
+    return uid, q
 
 
 async def new_address(request):
-    uid = await _auth(request)
+    uid, q = await _auth(request)
     lim = for_user(True)
     if await db.count_active(uid) >= lim.max_addresses:
         raise web.HTTPConflict(text="address limit reached")
+    made, _ = await db.created_since(uid, time.time() - 3600)
+    if made >= q["new_per_hour"]:
+        raise web.HTTPTooManyRequests(text=f"max {q['new_per_hour']} new addresses per hour")
     expires = time.time() + lim.expiry
     for _ in range(5):
         try:
@@ -54,14 +63,14 @@ async def _owned(uid, address):
 
 
 async def inbox(request):
-    uid = await _auth(request)
+    uid, _ = await _auth(request)
     a = await _owned(uid, request.query.get("address", ""))
     msgs = await db.list_messages(a["id"], 50)
     return web.json_response({"address": a["address"], "messages": msgs})
 
 
 async def message(request):
-    uid = await _auth(request)
+    uid, _ = await _auth(request)
     try:
         mid = int(request.match_info["id"])
     except ValueError:
