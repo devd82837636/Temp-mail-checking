@@ -1,4 +1,6 @@
-"""Premium payments: Telegram Stars (automatic) + UPI (admin approves)."""
+"""Premium payments: Telegram Stars (automatic) + UPI (admin approves).
+
+Plans: Basic (7/30/365 days), Pro (30 days), Business (30 days)."""
 import io
 import re
 import time
@@ -30,10 +32,16 @@ UPI_NAME = config.UPI_NAME
 
 # UPI price is lower, Stars price is higher (Stars cost more + store fees)
 PLANS = {
-    "week":  {"label": "7 Days",   "days": 7,   "upi": 29,  "stars": 60},
-    "month": {"label": "30 Days",  "days": 30,  "upi": 79,  "stars": 160},
-    "year":  {"label": "365 Days", "days": 365, "upi": 599, "stars": 1200},
+    "week":  {"label": "7 Days",   "btn": "7 Days",   "days": 7,   "upi": 29,  "stars": 60,   "tier": "basic"},
+    "month": {"label": "30 Days",  "btn": "30 Days",  "days": 30,  "upi": 79,  "stars": 160,  "tier": "basic"},
+    "year":  {"label": "365 Days", "btn": "365 Days", "days": 365, "upi": 599, "stars": 1200, "tier": "basic"},
+    "pro":   {"label": "Pro Premium (30 days)", "btn": "🚀 Pro Premium", "days": 30,
+              "upi": 199, "stars": 300, "tier": "pro"},
+    "business": {"label": "Business (30 days)", "btn": "🏢 Business", "days": 30,
+                 "upi": 499, "stars": 750, "tier": "business"},
 }
+TIER_RANK = {"basic": 1, "pro": 2, "business": 3}
+TIER_NAME = {"basic": "Basic Premium", "pro": "Pro Premium", "business": "Business"}
 # -----------------------------------------------------
 
 router = Router()
@@ -50,6 +58,10 @@ async def init_payments_db():
             "CREATE TABLE IF NOT EXISTS premium (user_id INTEGER PRIMARY KEY, until INTEGER)"
         )
         await db.execute(
+            "CREATE TABLE IF NOT EXISTS tier_until ("
+            "user_id INTEGER, tier TEXT, until INTEGER, PRIMARY KEY (user_id, tier))"
+        )
+        await db.execute(
             """CREATE TABLE IF NOT EXISTS payments (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER, plan TEXT, method TEXT, amount INTEGER,
@@ -61,13 +73,6 @@ async def init_payments_db():
         await db.commit()
 
 
-async def is_premium(user_id: int) -> bool:
-    async with aiosqlite.connect(DB_PATH) as db:
-        cur = await db.execute("SELECT until FROM premium WHERE user_id=?", (user_id,))
-        row = await cur.fetchone()
-    return bool(row and row[0] > time.time())
-
-
 async def premium_until(user_id: int) -> int:
     async with aiosqlite.connect(DB_PATH) as db:
         cur = await db.execute("SELECT until FROM premium WHERE user_id=?", (user_id,))
@@ -75,18 +80,53 @@ async def premium_until(user_id: int) -> int:
     return row[0] if row else 0
 
 
-async def grant_premium(user_id: int, days: int):
-    """Adds days on top of any remaining premium time."""
-    start = max(int(time.time()), await premium_until(user_id))
-    until = start + days * 86400
+async def is_premium(user_id: int) -> bool:
+    return await premium_until(user_id) > time.time()
+
+
+async def get_plan(user_id: int):
+    """(tier, until) of the best active plan, or (None, 0)."""
+    now = time.time()
     async with aiosqlite.connect(DB_PATH) as db:
+        cur = await db.execute(
+            "SELECT tier, until FROM tier_until WHERE user_id=? AND until>?", (user_id, now)
+        )
+        active = {r[0]: r[1] for r in await cur.fetchall()}
+    for tier in ("business", "pro"):
+        if tier in active:
+            return tier, active[tier]
+    until = await premium_until(user_id)
+    return ("basic", until) if until > now else (None, 0)
+
+
+async def grant_premium(user_id: int, days: int, tier: str = "basic"):
+    """Adds days. Pro/Business keep their own expiry (so a cheap plan can't be stacked into them).
+    Every paid tier also includes the Basic features. Returns the end date of the plan bought."""
+    now = int(time.time())
+    async with aiosqlite.connect(DB_PATH) as db:
+        shown = None
+        if tier in ("pro", "business"):
+            cur = await db.execute(
+                "SELECT until FROM tier_until WHERE user_id=? AND tier=?", (user_id, tier)
+            )
+            row = await cur.fetchone()
+            shown = max(now, row[0] if row else 0) + days * 86400
+            await db.execute(
+                "INSERT INTO tier_until(user_id, tier, until) VALUES(?,?,?) "
+                "ON CONFLICT(user_id, tier) DO UPDATE SET until=excluded.until",
+                (user_id, tier, shown),
+            )
+        cur = await db.execute("SELECT until FROM premium WHERE user_id=?", (user_id,))
+        row = await cur.fetchone()
+        old = row[0] if row else 0
+        until = max(now, old) + days * 86400 if tier == "basic" else max(old, shown)
         await db.execute(
             "INSERT INTO premium(user_id, until) VALUES(?, ?) "
             "ON CONFLICT(user_id) DO UPDATE SET until=excluded.until",
             (user_id, until),
         )
         await db.commit()
-    return until
+    return shown or until
 
 
 async def _new_payment(user_id, plan, method, amount, status, utr=None) -> int:
@@ -119,6 +159,26 @@ def _fmt(ts: int) -> str:
 
 
 # ---------------- PLAN MENU ----------------
+def _plans_text() -> str:
+    pro, biz = PLANS["pro"], PLANS["business"]
+    lines = [
+        "💎 <b>Basic Premium Plans</b>",
+        "Unlimited addresses, Unlimited mailboxes, attachments, Gmail/Outlook aliases, long expiry, no ads.",
+    ]
+    for key in ("week", "month", "year"):
+        p = PLANS[key]
+        lines.append(f"• {p['label']}: ₹{p['upi']} (UPI) / ⭐{p['stars']} (Stars)")
+    lines += [
+        "",
+        f"🚀 <b>Pro Premium</b> - ₹{pro['upi']}/mo (UPI) / ⭐{pro['stars']}",
+        "Basic + API access (6,000 calls/month, 200/day) + Custom domain",
+        "",
+        f"🏢 <b>Business</b> - ₹{biz['upi']}/mo (UPI) / ⭐{biz['stars']}",
+        "Pro + High-volume API (1,000 calls/day) + Priority support (/support) + Higher rate limits",
+    ]
+    return "\n".join(lines)
+
+
 @router.message(Command("premium"))
 async def cmd_premium(m: Message):
     await _show_plans(m)
@@ -131,14 +191,11 @@ async def cb_premium(c: CallbackQuery):
 
 
 async def _show_plans(m: Message):
-    rows = []
-    text = "💎 <b>Premium Plans</b>\nUnlimited addresses, Gmail/Outlook aliases, long expiry, no ads.\n\n"
-    for key, p in PLANS.items():
-        text += f"• {p['label']}: ₹{p['upi']} (UPI) / ⭐{p['stars']} (Stars)\n"
-        rows.append([InlineKeyboardButton(text=f"{p['label']}", callback_data=f"plan:{key}")])
-    until = await premium_until(m.chat.id)
-    if until > time.time():
-        text += f"\n✅ Your premium is active till {_fmt(until)}"
+    text = _plans_text()
+    rows = [[InlineKeyboardButton(text=p["btn"], callback_data=f"plan:{key}")] for key, p in PLANS.items()]
+    tier, until = await get_plan(m.chat.id)
+    if tier:
+        text += f"\n\n✅ Your plan: {TIER_NAME[tier]} - active till {_fmt(until)}"
     await m.answer(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows), parse_mode="HTML")
 
 
@@ -162,11 +219,11 @@ async def cb_stars(c: CallbackQuery):
     key = c.data.split(":")[1]
     p = PLANS[key]
     await c.message.answer_invoice(
-        title=f"Premium - {p['label']}",
-        description="Unlimited temp mail, Gmail/Outlook aliases, no limits.",
+        title=f"{TIER_NAME[p['tier']]} - {p['label']}"[:32],
+        description=f"{TIER_NAME[p['tier']]} for the temp mail bot ({p['label']}).",
         payload=f"premium:{key}",
         currency="XTR",
-        prices=[LabeledPrice(label=f"Premium {p['label']}", amount=p["stars"])],
+        prices=[LabeledPrice(label=f"{TIER_NAME[p['tier']]} {p['label']}"[:60], amount=p["stars"])],
         provider_token="",
     )
     await c.answer()
@@ -182,9 +239,9 @@ async def stars_paid(m: Message):
     sp = m.successful_payment
     key = sp.invoice_payload.split(":")[1]
     p = PLANS[key]
-    until = await grant_premium(m.from_user.id, p["days"])
+    until = await grant_premium(m.from_user.id, p["days"], p["tier"])
     await _new_payment(m.from_user.id, key, "stars", sp.total_amount, "approved")
-    await m.answer(f"🎉 Premium activated till {_fmt(until)}. Thank you!")
+    await m.answer(f"🎉 {TIER_NAME[p['tier']]} activated till {_fmt(until)}. Thank you!")
     for a in ADMIN_IDS:
         try:
             await m.bot.send_message(
@@ -297,9 +354,11 @@ async def admin_decide(c: CallbackQuery, bot: Bot):
     _, user_id, key, _ = row
     p = PLANS[key]
     if action == "ok":
-        until = await grant_premium(user_id, p["days"])
+        until = await grant_premium(user_id, p["days"], p["tier"])
         await _set_status(int(pid), "approved")
-        await bot.send_message(user_id, f"🎉 Payment verified! Premium active till {_fmt(until)}.")
+        await bot.send_message(
+            user_id, f"🎉 Payment verified! {TIER_NAME[p['tier']]} active till {_fmt(until)}."
+        )
         await c.message.edit_caption(caption=c.message.caption + "\n\n✅ APPROVED", parse_mode="HTML")
     else:
         await _set_status(int(pid), "rejected")
@@ -308,14 +367,18 @@ async def admin_decide(c: CallbackQuery, bot: Bot):
     await c.answer("Done")
 
 
-# Manual grant for you: /give <user_id> <days>
+# Manual grant for you: /give user_id days [basic|pro|business]
 @router.message(Command("give"))
 async def cmd_give(m: Message):
     if m.from_user.id not in ADMIN_IDS:
         return
     try:
-        _, uid, days = m.text.split()
-        until = await grant_premium(int(uid), int(days))
-        await m.answer(f"Done. Premium till {_fmt(until)}")
+        parts = m.text.split()
+        uid, days = int(parts[1]), int(parts[2])
+        tier = parts[3].lower() if len(parts) > 3 else "basic"
+        if tier not in TIER_RANK:
+            raise ValueError
+        until = await grant_premium(uid, days, tier)
+        await m.answer(f"Done. {TIER_NAME[tier]} till {_fmt(until)}")
     except Exception:
-        await m.answer("Usage: /give &lt;user_id&gt; &lt;days&gt;")
+        await m.answer("Usage: /give &lt;user_id&gt; &lt;days&gt; [basic|pro|business]")
