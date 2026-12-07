@@ -12,10 +12,10 @@ from aiogram.types import KeyboardButton, Message, ReplyKeyboardMarkup
 from .. import config, db, dbx, limits, poller
 from ..fmt import esc, left, mail_text, sender_name, short
 from ..i18n import CREDIT, t
-from ..limits import is_user_premium
+from ..limits import has_tier, is_user_premium
 from ..mail import manager
 from ..mail.base import MailError
-from ..payments import _show_plans, grant_premium, premium_until
+from ..payments import TIER_NAME, _show_plans, get_plan, grant_premium
 
 router = Router()
 
@@ -123,7 +123,7 @@ async def start(m: Message, command: CommandObject, is_new_user: bool = False, l
                 )
             except Exception:
                 pass
-    await m.answer(t(lang, "welcome") + "\n\n" + CREDIT, reply_markup=MAIN_KB)
+    await m.answer(t(lang, "welcome"), reply_markup=MAIN_KB)
 
 
 @router.message(Command("help"))
@@ -179,6 +179,12 @@ async def cmd_new(m: Message, bot: Bot, command: CommandObject | None = None, la
     if raw and not username:
         await m.answer("❌ Name must be 3-24 chars: letters, numbers, dot, dash, underscore.")
         return
+    if "@" in username and not await has_tier(uid, "pro"):
+        await m.answer(
+            "🔒 Choosing a domain (<code>name@domain</code>) is a <b>Pro Premium</b> feature.",
+            reply_markup=upgrade_kb(),
+        )
+        return
     if username and not prem and (msg := await custom_block(uid, lang)):
         await m.answer(msg, reply_markup=upgrade_kb())
         return
@@ -202,8 +208,11 @@ async def cb_new(c: CallbackQuery, lang: str = "en"):
     if provider != "auto" and (not prov or not prov.available()):
         await c.answer("Not available right now", show_alert=True)
         return
-    if (prov and prov.premium_only and not prem) or ("@" in username and not prem):
+    if prov and prov.premium_only and not prem:
         await c.answer("🔒 Premium feature. Tap 💎 Premium to unlock.", show_alert=True)
+        return
+    if "@" in username and not await has_tier(uid, "pro"):
+        await c.answer("🔒 Choosing a domain needs Pro Premium or higher.", show_alert=True)
         return
     if await db.count_active(uid) >= lim.max_addresses:
         await c.answer()
@@ -406,12 +415,15 @@ async def cmd_profile(m: Message):
     uid = m.from_user.id
     prem = await is_user_premium(uid)
     lim = limits.for_user(prem)
-    until = await premium_until(uid)
+    tier, until = await get_plan(uid)
     u = await db.get_user(uid) or {}
     used = await db.daily_count(uid)
-    plan = f"💎 Premium (till {time.strftime('%d %b %Y', time.localtime(until))})" if until > time.time() else (
-        "💎 Premium (admin)" if prem else "🆓 Free"
-    )
+    if until > time.time():
+        plan = f"💎 {TIER_NAME[tier]} (till {time.strftime('%d %b %Y', time.localtime(until))})"
+    elif prem:
+        plan = "💎 Business (admin)"
+    else:
+        plan = "🆓 Free"
     daily = "unlimited" if lim.daily_mails is None else f"{used}/{lim.daily_mails}"
     if prem:
         new_addr, custom = "unlimited", "unlimited"
