@@ -11,15 +11,34 @@ def rand_str(n: int = 10) -> str:
     return secrets.choice(_ALPHA) + "".join(secrets.choice(_ALNUM) for _ in range(n - 1))
 
 
+_INVISIBLE = re.compile(r"[\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\ufeff\u034f\u00ad]")
+_HTML_HINT = re.compile(
+    r"(?i)<\s*/?\s*(?:!doctype|html|head|body|div|table|tr|td|p|br|span|style|a|img|center|font|"
+    r"h[1-6]|ul|li|meta|title|strong|b)\b"
+)
+
+
 def html_to_text(s: str) -> str:
     if not s:
         return ""
-    s = re.sub(r"(?is)<(script|style|head)\b[^>]*>.*?</\1>", "", s)
+    s = re.sub(r"(?s)<!--.*?-->", "", s)
+    s = re.sub(r"(?is)<(script|style|head|title)\b[^>]*>.*?</\1>", "", s)
     s = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</tr>|</h\d>|</li>", "\n", s)
     s = re.sub(r"(?s)<[^>]+>", "", s)
     s = html.unescape(s)
     s = re.sub(r"[ \t\xa0]+", " ", s)
     s = re.sub(r"\n\s*\n+", "\n\n", s)
+    return s.strip()
+
+
+def clean_body(s: str) -> str:
+    """Always return readable plain text: converts HTML source, removes invisible junk."""
+    s = s or ""
+    if _HTML_HINT.search(s):
+        s = html_to_text(s)
+    s = _INVISIBLE.sub("", s)
+    s = re.sub(r"[ \t\xa0]+\n", "\n", s)
+    s = re.sub(r"\n\s*\n\s*\n+", "\n\n", s)
     return s.strip()
 
 
