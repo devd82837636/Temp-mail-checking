@@ -8,7 +8,8 @@ from aiogram.exceptions import TelegramRetryAfter
 from aiogram.filters import Command, CommandObject
 from aiogram.types import Message
 
-from .. import config, db, poller
+from .. import config, db, dbx, poller
+from ..payments import TIER_NAME, get_plan, init_payments_db
 
 router = Router()
 
@@ -71,6 +72,7 @@ async def unban(m: Message, command: CommandObject):
 async def revoke(m: Message, command: CommandObject):
     if is_admin(m) and (uid := await _arg_id(m, command)):
         await db._run("DELETE FROM premium WHERE user_id=?", (uid,))
+        await db._run("DELETE FROM tier_until WHERE user_id=?", (uid,))
         await m.answer(f"Premium removed for {uid}")
 
 
@@ -82,11 +84,11 @@ async def userinfo(m: Message, command: CommandObject):
     if not u:
         await m.answer("User not found")
         return
-    prem = await db._run("SELECT until FROM premium WHERE user_id=?", (uid,), "one")
-    until = time.strftime("%d %b %Y", time.localtime(prem["until"])) if prem else "no"
+    tier, until_ts = await get_plan(uid)
+    until = f"{TIER_NAME[tier]} till {time.strftime('%d %b %Y', time.localtime(until_ts))}" if tier else "no"
     await m.answer(
         f"👤 {uid} @{u['username']} {u['first_name']}\nBanned: {bool(u['banned'])}\n"
-        f"Premium till: {until}\nActive addresses: {await db.count_active(uid)}\n"
+        f"Plan: {until}\nActive addresses: {await db.count_active(uid)}\n"
         f"Referrals: {u['ref_count']}"
     )
 
@@ -155,5 +157,8 @@ async def restore(m: Message, bot: Bot):
         if os.path.exists(config.DB_PATH + suffix):
             os.remove(config.DB_PATH + suffix)
     os.replace(tmp, config.DB_PATH)
+    # an older backup may miss newer tables/columns: bring it up to date
     await db.init()
-    await m.answer("✅ Database restored.")
+    await init_payments_db()
+    await dbx.init()
+    await m.answer("✅ Database restored and upgraded. Everything is back.")
