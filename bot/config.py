@@ -1,5 +1,4 @@
 """All settings come from environment variables (see .env.example)."""
-import hashlib
 import os
 
 try:
@@ -37,16 +36,6 @@ UPI_NAME = os.getenv("UPI_NAME", "Your Name")
 OWN_DOMAINS = [d.lower() for d in _list("OWN_DOMAINS")]
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "")
 
-# ---- extra mail providers ----
-# Catchmail: catchmail.io always works; add your own domains (MX -> smtp.catchmail.io) here, comma separated
-CATCHMAIL_DOMAINS = [d.lower() for d in _list("CATCHMAIL_DOMAINS")] or ["catchmail.io"]
-# DropMail.me accepts any unique 8+ char token; by default one is derived from BOT_TOKEN (stable across restarts)
-DROPMAIL_TOKEN = os.getenv("DROPMAIL_TOKEN", "").strip() or (
-    "tmbot" + hashlib.sha256((BOT_TOKEN or "tempmailbot").encode()).hexdigest()[:24]
-)
-# TempMail.lol needs a (free) account key; leave empty to keep that provider hidden
-TEMPMAIL_LOL_KEY = os.getenv("TEMPMAIL_LOL_KEY", "").strip()
-
 # ---- free / premium limits ----
 FREE_MAX_ADDRESSES = _int("FREE_MAX_ADDRESSES", 3)  # active at the same time
 FREE_DAILY_ADDRESSES = _int("FREE_DAILY_ADDRESSES", 3)  # new addresses per 24 hours
@@ -59,6 +48,12 @@ PREMIUM_MAX_ADDRESSES = _int("PREMIUM_MAX_ADDRESSES", 50)
 PREMIUM_EXPIRY_HOURS = _int("PREMIUM_EXPIRY_HOURS", 720)  # 30 days
 REF_REWARD_DAYS = _int("REF_REWARD_DAYS", 3)  # 0 disables referral rewards
 REF_MAX = _int("REF_MAX", 30)
+
+# ---- extra mail providers ----
+# DropMail.me: any token of 8+ characters works ("web_" + random text is the usual form)
+DROPMAIL_TOKEN = os.getenv("DROPMAIL_TOKEN", "web_tempmail_bot_free").strip()
+# TempMail.lol: free API key from tempmail.lol (empty = provider stays hidden)
+TEMPMAIL_LOL_KEY = os.getenv("TEMPMAIL_LOL_KEY", "").strip()
 
 # ---- polling / backup ----
 POLL_TICK = _int("POLL_TICK", 5)  # seconds; premium polled every tick, free every 3rd
