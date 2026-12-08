@@ -73,6 +73,8 @@ async def main():
     dp = Dispatcher(storage=MemoryStorage())
     dp.update.outer_middleware(AccessMiddleware())
     dp.message.outer_middleware(ThrottleMiddleware(3.0))
+    dp.message.outer_middleware(sponsor.SponsorGate())  # force-subscribe on every command
+    dp.callback_query.outer_middleware(sponsor.SponsorGate())  # ... and every button
     dp.include_router(sponsor.router)  # force-subscribe + join requests
     dp.include_router(extra.router)  # its /admin help replaces the old one in admin.py
     dp.include_router(admin.router)
