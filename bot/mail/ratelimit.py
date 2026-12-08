@@ -28,6 +28,8 @@ HOSTS = {
     "dropmail.me": ("dropmail", 0.5),
     "api.maildrop.cc": ("maildrop", 0.8),
     "api.tempmail.lol": ("tempmaillol", 1.0),
+    "grabmail.io": ("grabmail", 1.1),  # 1 read/second per address
+    "mailsac.com": ("mailsac", 1.5),
 }
 
 # connection refused / DNS / SSL / timeout: the host is unreachable, not just unhappy
