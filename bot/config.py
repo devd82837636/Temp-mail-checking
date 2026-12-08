@@ -1,4 +1,5 @@
 """All settings come from environment variables (see .env.example)."""
+import hashlib
 import os
 
 try:
@@ -35,6 +36,16 @@ UPI_NAME = os.getenv("UPI_NAME", "Your Name")
 # ---- own domain (Cloudflare Email Routing -> Worker -> /inbound) ----
 OWN_DOMAINS = [d.lower() for d in _list("OWN_DOMAINS")]
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "")
+
+# ---- extra mail providers ----
+# Catchmail: catchmail.io always works; add your own domains (MX -> smtp.catchmail.io) here, comma separated
+CATCHMAIL_DOMAINS = [d.lower() for d in _list("CATCHMAIL_DOMAINS")] or ["catchmail.io"]
+# DropMail.me accepts any unique 8+ char token; by default one is derived from BOT_TOKEN (stable across restarts)
+DROPMAIL_TOKEN = os.getenv("DROPMAIL_TOKEN", "").strip() or (
+    "tmbot" + hashlib.sha256((BOT_TOKEN or "tempmailbot").encode()).hexdigest()[:24]
+)
+# TempMail.lol needs a (free) account key; leave empty to keep that provider hidden
+TEMPMAIL_LOL_KEY = os.getenv("TEMPMAIL_LOL_KEY", "").strip()
 
 # ---- free / premium limits ----
 FREE_MAX_ADDRESSES = _int("FREE_MAX_ADDRESSES", 3)  # active at the same time
