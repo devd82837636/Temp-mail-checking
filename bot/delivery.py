@@ -8,6 +8,7 @@ from aiogram.types import InlineKeyboardButton as Btn
 from aiogram.types import InlineKeyboardMarkup as Kb
 
 from . import config, db
+from .handlers.sponsor import missing_for
 from .fmt import mail_text, short
 from .mail.base import Mail
 from .mail.textutil import find_otp
@@ -30,6 +31,9 @@ async def deliver(bot: Bot, addr: dict, mail: Mail, premium: bool) -> bool:
     )
     if mid is None:  # already stored earlier
         return False
+
+    if not premium and await missing_for(bot, uid):
+        return True  # the user left a required channel: keep the mail, but do not push it
 
     if hidden:
         if await db.mark_limit_notified(uid):
