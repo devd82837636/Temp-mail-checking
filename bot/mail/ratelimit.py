@@ -1,11 +1,14 @@
-"""Per-provider rate limits, health tracking and optional proxy for every provider HTTP call.
+"""Per-provider rate limits, health tracking and optional proxy/relay for every provider HTTP call.
 
 install() replaces providers.http, so no provider code needs to change.
 
 Optional env vars:
   PROVIDER_USER_AGENT=...                  User-Agent sent to the mail APIs (default: TempMailBot/1.0)
-  PROXY_URL=http://user:pass@host:port     proxy used for provider calls (for hosts that block Render's IP)
-  PROXY_FOR=mailtm,mailgw                  only these providers use it (empty = all)"""
+  PROXY_URL=http://user:pass@host:port     normal HTTP proxy for provider calls
+  PROXY_FOR=mailtm,mailgw                  only these providers use PROXY_URL (empty = all)
+  RELAY_URL=https://x.workers.dev          Cloudflare Worker relay (sends the call through the Worker)
+  RELAY_KEY=...                            secret the Worker checks (PROXY_KEY in the Worker)
+  RELAY_FOR=mailtm,mailgw                  only these providers use the relay (default: mailtm,mailgw)"""
 import asyncio
 import os
 import time
@@ -37,12 +40,23 @@ DEFAULT_HEADERS = {
 }
 
 
+def _csv(name, default=""):
+    return {x.strip() for x in os.getenv(name, default).split(",") if x.strip()}
+
+
 def _proxy_for(key):
     url = os.getenv("PROXY_URL", "").strip()
     if not url:
         return None
-    only = {x.strip() for x in os.getenv("PROXY_FOR", "").split(",") if x.strip()}
+    only = _csv("PROXY_FOR")
     return url if (not only or key in only) else None
+
+
+def _relay_for(key):
+    base = os.getenv("RELAY_URL", "").strip().rstrip("/")
+    if not base:
+        return None
+    return base if key in _csv("RELAY_FOR", "mailtm,mailgw") else None
 
 
 class Limiter:
@@ -87,14 +101,26 @@ def install(providers_module):
                 return await r.json(content_type=None)
 
     async def wrapped(method, url, **kw):
-        host = urlparse(url).netloc
+        parsed = urlparse(url)
+        host = parsed.netloc
         info = HOSTS.get(host)
         if not info:
             return await original(method, url, **kw)
         key = info[0]
         await _limiters[host].wait()
+
+        proxy = _proxy_for(key)
+        relay = _relay_for(key)
+        target = url
+        if relay:
+            # send the call through the Cloudflare Worker: RELAY_URL/<host>/<path>
+            target = f"{relay}/{host}{parsed.path}" + (f"?{parsed.query}" if parsed.query else "")
+            kw = dict(kw)
+            kw["headers"] = {**(kw.get("headers") or {}), "x-proxy-key": os.getenv("RELAY_KEY", "")}
+            proxy = None
+
         try:
-            res = await _request(method, url, proxy=_proxy_for(key), **kw)
+            res = await _request(method, target, proxy=proxy, **kw)
         except Exception as e:
             status = getattr(e, "status", None)
             # other 4xx (name taken, not found...) is not the provider's fault
