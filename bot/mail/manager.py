@@ -97,7 +97,7 @@ async def delete_mailbox(addr_row: dict):
 
 async def list_domains() -> dict:
     out = {}
-    for key in ("own", "mailtm", "mailgw", "catchmail"):
+        for key in ("own", "mailtm", "mailgw", "catchmail", "grabmail"):
         p = PROVIDERS.get(key)
         if not p or not p.available():
             continue
