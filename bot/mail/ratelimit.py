@@ -10,9 +10,12 @@ from . import health
 # host -> (provider key, minimum seconds between two calls)
 HOSTS = {
     "api.mail.tm": ("mailtm", 0.15),  # Mail.tm allows 8 requests/second per IP
+    "api.mail.gw": ("mailgw", 0.15),  # same API as Mail.tm
     "api.catchmail.io": ("catchmail", 1.1),  # Catchmail allows 1 request/second per IP
-    "www.1secmail.com": ("onesec", 0.3),
     "api.guerrillamail.com": ("guerrilla", 0.6),
+    "dropmail.me": ("dropmail", 0.5),
+    "api.maildrop.cc": ("maildrop", 0.5),
+    "api.tempmail.lol": ("tempmaillol", 0.5),
 }
 
 
