@@ -55,6 +55,7 @@ DROPMAIL_TOKEN = os.getenv("DROPMAIL_TOKEN", "web_tempmail_bot_free").strip()
 # TempMail.lol: free API key from tempmail.lol (empty = provider stays hidden)
 TEMPMAIL_LOL_KEY = os.getenv("TEMPMAIL_LOL_KEY", "").strip()
 
+CATCHMAIL_DOMAINS = _list("CATCHMAIL_DOMAINS") or ["catchmail.io"]
 # ---- polling / backup ----
 POLL_TICK = _int("POLL_TICK", 5)  # seconds; premium polled every tick, free every 3rd
 BACKUP_HOURS = _int("BACKUP_HOURS", 6)
