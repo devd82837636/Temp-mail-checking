@@ -10,14 +10,14 @@ import os
 import time
 
 import aiosqlite
-from aiogram import Bot, F, Router
+from aiogram import BaseMiddleware, Bot, F, Router
 from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
 from aiogram.filters import Command, CommandObject
-from aiogram.types import BufferedInputFile, CallbackQuery, ChatJoinRequest, Message
+from aiogram.types import BufferedInputFile, CallbackQuery, ChatJoinRequest, ChatMemberUpdated, Message
 from aiogram.types import InlineKeyboardButton as Btn
 from aiogram.types import InlineKeyboardMarkup as Kb
 
-from .. import config, dbx
+from .. import config, db, dbx
 from ..db import _run
 from ..fmt import esc
 from ..limits import is_user_premium
@@ -27,6 +27,8 @@ router = Router()
 MODES = ("join", "request", "auto")
 MAX_SPONSORS = int(os.getenv("MAX_SPONSORS", "10"))
 _ok_cache = {}  # (chat, user) -> time until a positive check is trusted (saves API calls)
+OK_TTL = 60  # seconds; a user who leaves is also removed from the cache at once (chat_member update)
+AUTO_GRACE = 180  # seconds an 'auto' request counts while Telegram is still approving it
 
 
 def is_admin(m: Message) -> bool:
@@ -54,10 +56,14 @@ async def add_request(chat_id: int, user_id: int):
                (chat_id, user_id))
 
 
-async def has_request(chat_id: int, user_id: int) -> bool:
+async def request_time(chat_id: int, user_id: int):
     await _ensure()
-    r = await _run("SELECT 1 x FROM join_requests WHERE chat_id=? AND user_id=?", (chat_id, user_id), "one")
-    return bool(r)
+    r = await _run("SELECT ts FROM join_requests WHERE chat_id=? AND user_id=?", (chat_id, user_id), "one")
+    return int(r["ts"]) if r and r["ts"] is not None else None
+
+
+async def has_request(chat_id: int, user_id: int) -> bool:
+    return await request_time(chat_id, user_id) is not None
 
 
 async def request_users(chat_id: int):
@@ -138,9 +144,14 @@ async def _satisfied(bot: Bot, sp: dict, user_id: int) -> bool:
     except Exception:
         return True  # the bot cannot check this channel (bad setup): never lock users out
     if not ok and sp["mode"] in ("request", "auto") and isinstance(ref, int):
-        ok = await has_request(ref, user_id)  # a pending request is enough
+        ts = await request_time(ref, user_id)
+        if ts is not None:
+            if sp["mode"] == "request":
+                ok = True  # a pending request is enough (until the user leaves / is approved)
+            else:  # auto: only counts for a moment, after that the user must really be a member
+                ok = time.time() - ts < AUTO_GRACE
     if ok:
-        _ok_cache[key] = time.time() + 300
+        _ok_cache[key] = time.time() + OK_TTL
     return ok
 
 
@@ -163,6 +174,8 @@ _T = {
         "received": "✅ <b>Request received!</b>",
         "all_set": "✅ <b>All set!</b> You can use the bot now. Send /start and tap 📧 New Email.",
         "still": "Not finished yet. Please do all the steps.",
+        "blocked": "🔒 Join the required channels first",
+        "left": "⚠️ You left <b>{title}</b>. The bot works only while you stay in all required channels.",
     },
     "hi": {
         "title": "📢 <b>फ्री प्लान इस्तेमाल करने के लिए ये जॉइन करें:</b>",
@@ -174,6 +187,8 @@ _T = {
         "received": "✅ <b>रिक्वेस्ट मिल गई!</b>",
         "all_set": "✅ <b>सब ठीक है!</b> अब बॉट इस्तेमाल कर सकते हैं। /start भेजें और 📧 New Email दबाएं।",
         "still": "अभी पूरा नहीं हुआ। सभी स्टेप पूरे करें।",
+        "blocked": "🔒 पहले ज़रूरी चैनल जॉइन करें",
+        "left": "⚠️ आपने <b>{title}</b> छोड़ दिया। बॉट तभी चलेगा जब आप सभी ज़रूरी चैनलों में रहेंगे।",
     },
 }
 
@@ -215,6 +230,86 @@ async def sponsor_check(c: CallbackQuery, bot: Bot, lang: str = "en"):
     except TelegramBadRequest:
         pass
     await c.answer(tx["still"], show_alert=True)
+
+
+# ---------------------------------------------------------------- applies to EVERY command / button
+_ALLOWED_CMDS = {"/start", "/premium", "/cancel"}  # /start shows the gate itself; paying is always possible
+_ALLOWED_CB = ("sponsor_check", "buy_premium", "plan:", "stars:", "upi:")
+
+
+class SponsorGate(BaseMiddleware):
+    """Free users must stay in every required channel to use ANY part of the bot.
+    Premium users and admins are exempt. Register it on dp.message and dp.callback_query."""
+
+    async def __call__(self, handler, event, data):
+        user = data.get("event_from_user")
+        bot = data.get("bot")
+        if not user or user.is_bot or bot is None:
+            return await handler(event, data)
+        if not await list_sponsors() or await is_user_premium(user.id):
+            return await handler(event, data)
+
+        lang = data.get("lang", "en")
+        uid = user.id
+        if isinstance(event, CallbackQuery):
+            if (event.data or "").startswith(_ALLOWED_CB):
+                return await handler(event, data)
+        else:
+            text = (getattr(event, "text", None) or "").strip()
+            cmd = text.split()[0].split("@")[0].lower() if text.startswith("/") else ""
+            if getattr(event, "successful_payment", None):  # a Stars payment must always go through
+                return await handler(event, data)
+            if data.get("raw_state") and (getattr(event, "photo", None) or cmd == "/cancel"):
+                return await handler(event, data)  # sending a UPI payment screenshot
+            if cmd in _ALLOWED_CMDS or text == "💎 Premium":
+                if cmd == "/start":  # welcome first (referral is counted), then the requirement
+                    result = await handler(event, data)
+                    g = await gate(bot, uid, lang)
+                    if g:
+                        await event.answer(g[0], reply_markup=g[1])
+                    return result
+                return await handler(event, data)
+
+        g = await gate(bot, uid, lang)
+        if not g:
+            return await handler(event, data)
+        tx = _T.get(lang, _T["en"])
+        if isinstance(event, CallbackQuery):
+            await event.answer(tx["blocked"], show_alert=True)
+            if event.message:
+                await event.message.answer(g[0], reply_markup=g[1])
+        else:
+            await event.answer(g[0], reply_markup=g[1])
+        return None
+
+
+@router.chat_member()
+async def on_chat_member(ev: ChatMemberUpdated, bot: Bot):
+    """A user joined/left one of our channels: refresh at once and tell leavers."""
+    sp = await _find(ev.chat.id)
+    if not sp:
+        return
+    uid = ev.new_chat_member.user.id
+    _ok_cache.pop((str(ev.chat.id), uid), None)
+    if ev.new_chat_member.status not in ("left", "kicked"):
+        return
+    await remove_request(ev.chat.id, uid)  # an approved-then-left user must ask again
+    if await is_user_premium(uid):
+        return
+    u = await db.get_user(uid)
+    if not u or u.get("banned"):
+        return  # never used the bot: nothing to tell
+    lang = u.get("lang") or "en"
+    g = await gate(bot, uid, lang)
+    if not g:
+        return
+    tx = _T.get(lang, _T["en"])
+    try:
+        await bot.send_message(
+            uid, tx["left"].format(title=esc(sp["title"] or "")) + "\n\n" + g[0], reply_markup=g[1]
+        )
+    except Exception:
+        pass
 
 
 # ---------------------------------------------------------------- a join request arrives
