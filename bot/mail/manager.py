@@ -3,6 +3,7 @@ and falls back to the next one at once when a provider is down."""
 import asyncio
 import logging
 import random
+import time
 
 from . import health, ratelimit
 from . import providers as P
@@ -51,6 +52,37 @@ PROVIDERS = {
         AliasProvider("hotmail", "📩 Hotmail"),
     )
 }
+
+# The poller asks every mailbox every few seconds. Providers with a small free quota must be asked far less
+# often: seconds between two fetches of the SAME mailbox (in between, fetch() just returns "no new mail").
+FETCH_EVERY = {
+    "mailsac": 1800,  # 1,500 operations / MONTH
+    "testmail": 20, "tmgrab": 20, "mailosaur": 20, "mailslurp": 30, "catchthis": 15, "tmportal": 15,
+    "meowmail": 20, "mail123": 20, "inboxes": 10, "tmplus": 10, "grabmail": 30,
+    "devmail": 600, "mailforspam": 600, "harakiri": 600,  # blocked / broken right now
+}
+
+
+def _throttle(provider, every):
+    original = provider.fetch
+    last = {}
+
+    async def fetch(box, known, with_files=False):
+        now = time.monotonic()
+        if now - last.get(box.address, -1e9) < every:
+            return []
+        last[box.address] = now
+        if len(last) > 5000:
+            last.clear()
+        return await original(box, known, with_files)
+
+    provider.fetch = fetch
+
+
+for _k, _every in FETCH_EVERY.items():
+    if _k in PROVIDERS:
+        _throttle(PROVIDERS[_k], _every)
+
 # Auto rotation. New providers (mail123, inboxes, tmplus, mailforspam, harakiri, mailcx, meowmail, devmail, tmportal) are kept OUT until
 # each one is tested by hand. Mailsac / Testmail / TempMailGrab have tiny free quotas, so they stay manual.
 AUTO_POOL = ["own", "mailtm", "mailgw", "catchmail", "dropmail", "maildrop", "tempmaillol", "guerrilla", "grabmail"]
