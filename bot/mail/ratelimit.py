@@ -38,6 +38,12 @@ HOSTS = {
     "api.mail.cx": ("mailcx", 0.6),
     "api.testmail.app": ("testmail", 1.5),  # free key = 1000 requests / hour
     "tempmailgrab.com": ("tmgrab", 1.0),
+    "api.mailslurp.com": ("mailslurp", 1.0),
+    "mailosaur.com": ("mailosaur", 0.7),
+    "api.meowmail.in": ("meowmail", 1.5),
+    "dev-mail.com": ("devmail", 1.2),  # 60 requests/minute, 20 new inboxes/hour per IP
+    "catchthis.email": ("catchthis", 1.0),
+    "api.tempmailportal.com": ("tmportal", 1.0),
 }
 
 # connection refused / DNS / SSL / timeout: the host is unreachable, not just unhappy
