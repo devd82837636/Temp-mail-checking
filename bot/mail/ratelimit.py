@@ -1,13 +1,13 @@
-"""Per-provider rate limits, health tracking and optional proxy/relay for every provider HTTP call.
+"""Per-provider rate limits, health tracking and optional proxy / relay for every provider HTTP call.
 
 install() replaces providers.http, so no provider code needs to change.
 
 Optional env vars:
-  PROVIDER_USER_AGENT=...                  User-Agent sent to the mail APIs (default: TempMailBot/1.0)
+  PROVIDER_USER_AGENT=...                  User-Agent sent to the mail APIs (default: Mozilla/5.0 compatible TempMailBot)
   PROXY_URL=http://user:pass@host:port     normal HTTP proxy for provider calls
   PROXY_FOR=mailtm,mailgw                  only these providers use PROXY_URL (empty = all)
-  RELAY_URL=https://x.workers.dev          Cloudflare Worker relay (sends the call through the Worker)
-  RELAY_KEY=...                            secret the Worker checks (PROXY_KEY in the Worker)
+  RELAY_URL=https://x.workers.dev          Cloudflare Worker / Vercel relay (the call is sent through it)
+  RELAY_KEY=...                            secret the relay checks (PROXY_KEY on the relay side)
   RELAY_FOR=mailtm,mailgw                  only these providers use the relay (default: mailtm,mailgw)"""
 import asyncio
 import os
@@ -28,8 +28,16 @@ HOSTS = {
     "dropmail.me": ("dropmail", 0.5),
     "api.maildrop.cc": ("maildrop", 0.8),
     "api.tempmail.lol": ("tempmaillol", 1.0),
-    "grabmail.io": ("grabmail", 1.1),  # 1 read/second per address
-    "mailsac.com": ("mailsac", 1.5),
+    "grabmail.io": ("grabmail", 1.1),  # 60 requests/minute, 1000/day per IP
+    "mailsac.com": ("mailsac", 1.5),  # free key = 1,500 operations / month
+    "mail123.fr": ("mail123", 0.8),
+    "inboxes.com": ("inboxes", 0.8),
+    "tempmail.plus": ("tmplus", 1.0),
+    "mailforspam.com": ("mailforspam", 1.0),
+    "harakirimail.com": ("harakiri", 1.0),
+    "api.mail.cx": ("mailcx", 0.6),
+    "api.testmail.app": ("testmail", 1.5),  # free key = 1000 requests / hour
+    "tempmailgrab.com": ("tmgrab", 1.0),
 }
 
 # connection refused / DNS / SSL / timeout: the host is unreachable, not just unhappy
@@ -115,7 +123,7 @@ def install(providers_module):
         relay = _relay_for(key)
         target = url
         if relay:
-            # send the call through the Cloudflare Worker: RELAY_URL/<host>/<path>
+            # send the call through the relay: RELAY_URL/<host>/<path>
             target = f"{relay}/{host}{parsed.path}" + (f"?{parsed.query}" if parsed.query else "")
             kw = dict(kw)
             kw["headers"] = {**(kw.get("headers") or {}), "x-proxy-key": os.getenv("RELAY_KEY", "")}
