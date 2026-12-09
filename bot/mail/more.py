@@ -1,4 +1,4 @@
-"""Extra free providers: Mail.gw, DropMail.me, Maildrop.cc and TempMail.lol (needs a free key).
+"""Extra free providers: Mail.gw, DropMail.me, Maildrop.cc and TempMail.lol (works without a key; a key is optional).
 
 Every HTTP call goes through P.http, so rate limits + health tracking apply automatically."""
 import hashlib
@@ -168,18 +168,17 @@ class Maildrop(Provider):
 
 
 # =====================================================================
-# TempMail.lol  (free account key needed -> set TEMPMAIL_LOL_KEY to enable)
+# TempMail.lol  (v2 free tier works WITHOUT a key; TEMPMAIL_LOL_KEY is optional and only
+# gives longer-lived inboxes on a paid plan)
 # =====================================================================
 class TempMailLol(Provider):
     key = "tempmaillol"
     label = "🗳 TempMail.lol"
     BASE = "https://api.tempmail.lol/v2"
 
-    def available(self):
-        return bool(config.TEMPMAIL_LOL_KEY)
-
     def _headers(self):
-        return {"Authorization": f"Bearer {config.TEMPMAIL_LOL_KEY}"}
+        key = (config.TEMPMAIL_LOL_KEY or "").strip()
+        return {"Authorization": f"Bearer {key}"} if key else {}
 
     async def create(self, username=None):
         body = {"prefix": _local(username)} if username else {}
@@ -189,7 +188,7 @@ class TempMailLol(Provider):
             )
         except P.HttpError as e:
             if e.status in (401, 403):
-                raise MailError("TempMail.lol key is invalid or expired.")
+                raise MailError("TempMail.lol refused the request (key invalid, or a custom name needs a paid key).")
             if e.status == 429:
                 raise MailError("TempMail.lol is busy. Try again in a minute.")
             raise MailError(f"TempMail.lol error ({e.status})")
