@@ -1,0 +1,473 @@
+"""More free providers: GrabMail, Mail123, Inboxes.com, TempMail.plus, MailForSpam, HarakiriMail, Mail.cx (no key),
+Mailsac, Testmail.app and TempMailGrab (free key).
+
+Field names are read tolerantly (several possible keys), so a small API difference does not crash the bot.
+Every HTTP call goes through P.http, so rate limits + health tracking apply automatically."""
+import hashlib
+import os
+import random
+import secrets
+import time
+
+from . import providers as P
+from .base import Mail, MailError, Mailbox, Provider
+from .textutil import extract_links, html_to_text, rand_str
+
+
+def _local(username):
+    return (username or "").split("@")[0]
+
+
+def _g(d, *keys, default=""):
+    if not isinstance(d, dict):
+        return default
+    for k in keys:
+        v = d.get(k)
+        if v not in (None, "", [], {}):
+            return v
+    return default
+
+
+def _rows(d, *keys):
+    if isinstance(d, list):
+        return d
+    if isinstance(d, dict):
+        for k in keys:
+            v = d.get(k)
+            if isinstance(v, list):
+                return v
+    return []
+
+
+def _sender(d):
+    s = _g(d, "from", "from_mail", "sender", "f", "from_addr", "fromAddr")
+    if isinstance(s, dict):
+        return f"{s.get('name', '')} <{s.get('address') or s.get('email', '')}>".strip()
+    name = _g(d, "from_name")
+    return f"{name} <{s}>".strip() if name else str(s)
+
+
+def _bodies(d):
+    html = str(_g(d, "html", "body_html", "htmlBody", "html_sanitized"))
+    text = str(_g(d, "text", "body_text", "textBody", "text_plain", "body")).strip()
+    return (text or html_to_text(html)), html
+
+
+def _mail(uid, item, detail=None, extra=""):
+    d = {**(item or {}), **(detail or {})}
+    body, html = _bodies(d)
+    if extra:
+        body = f"{body}\n\n{extra}".strip()
+    return Mail(
+        uid=str(uid),
+        sender=_sender(d),
+        subject=str(_g(d, "subject", "s", "headerSubject")),
+        body=body,
+        date=str(_g(d, "date", "created_at", "createdAt", "time", "ts", "received")),
+        links=extract_links(html or body),
+    )
+
+
+# =====================================================================
+# Mail123.fr  (no key, public inbox, 7 days) - GET /mailbox/new works
+# =====================================================================
+class Mail123(Provider):
+    key = "mail123"
+    label = "🔢 Mail123"
+    BASE = "https://mail123.fr/api/v1"
+    DOMAINS = ["mail123.fr", "mail456.fr", "mail789.fr", "mail1mail.com", "mail123.click", "mail123.pro"]
+
+    async def domains(self):
+        return list(self.DOMAINS)
+
+    async def create(self, username=None):
+        if username:
+            return Mailbox(f"{_local(username).lower()}@{random.choice(self.DOMAINS)}", self.key)
+        d = await P.http("GET", f"{self.BASE}/mailbox/new")
+        addr = (d or {}).get("address")
+        if not addr:
+            raise MailError("Mail123 did not return an address.")
+        return Mailbox(str(addr).lower(), self.key)
+
+    async def fetch(self, box, known, with_files=False):
+        d = await P.http("GET", f"{self.BASE}/mailbox/{box.address}/messages", params={"limit": 50})
+        out = []
+        for item in _rows(d, "messages", "data", "items", "emails"):
+            uid = str(_g(item, "id", "uid", "message_id"))
+            if not uid or uid in known:
+                continue
+            detail = None
+            if not _g(item, "text", "html", "body_text", "body_html"):
+                try:
+                    detail = await P.http("GET", f"{self.BASE}/mailbox/{box.address}/messages/{uid}")
+                except Exception:
+                    pass
+            out.append(_mail(uid, item, detail))
+        return out
+
+
+# =====================================================================
+# Inboxes.com  (no key, public inbox) - /domain works (field "qdn")
+# =====================================================================
+class InboxesCom(Provider):
+    key = "inboxes"
+    label = "📥 Inboxes"
+    BASE = "https://inboxes.com/api/v2"
+
+    def __init__(self):
+        self._domains = (0, [])
+
+    async def _domain_list(self):
+        ts, d = self._domains
+        if d and time.time() - ts < 600:
+            return d
+        data = await P.http("GET", f"{self.BASE}/domain")
+        d = [x["qdn"] for x in _rows(data, "domains") if isinstance(x, dict) and x.get("qdn")]
+        if not d:
+            raise MailError("Inboxes has no domain right now")
+        self._domains = (time.time(), d)
+        return d
+
+    async def domains(self):
+        return await self._domain_list()
+
+    async def create(self, username=None):
+        dom = random.choice(await self._domain_list())
+        return Mailbox(f"{_local(username) or rand_str(10)}@{dom}".lower(), self.key)
+
+    async def fetch(self, box, known, with_files=False):
+        d = await P.http("GET", f"{self.BASE}/inbox/{box.address}")
+        out = []
+        for item in _rows(d, "msgs", "messages", "data", "items"):
+            uid = str(_g(item, "uid", "id"))
+            if not uid or uid in known:
+                continue
+            detail = None
+            try:
+                detail = await P.http("GET", f"{self.BASE}/message/{uid}")
+            except Exception:
+                pass
+            out.append(_mail(uid, item, detail))
+        return out
+
+
+# =====================================================================
+# TempMail.plus  (no key, public inbox; same API on all these domains)
+# =====================================================================
+class TempMailPlus(Provider):
+    key = "tmplus"
+    label = "➕ TempMail+"
+    BASE = "https://tempmail.plus/api"
+    DOMAINS = ["mailto.plus", "fexpost.com", "fexbox.org", "mailbox.in.ua", "rover.info",
+               "chitthi.in", "fextemp.com", "any.pink", "merepost.com"]
+
+    async def domains(self):
+        return list(self.DOMAINS)
+
+    async def create(self, username=None):
+        return Mailbox(f"{_local(username) or rand_str(10)}@{random.choice(self.DOMAINS)}".lower(), self.key)
+
+    async def fetch(self, box, known, with_files=False):
+        d = await P.http("GET", f"{self.BASE}/mails", params={"email": box.address, "limit": 20, "epin": ""})
+        out = []
+        for item in _rows(d, "mail_list", "mails", "data"):
+            uid = str(_g(item, "mail_id", "id"))
+            if not uid or uid in known:
+                continue
+            detail = None
+            try:
+                detail = await P.http("GET", f"{self.BASE}/mails/{uid}", params={"email": box.address, "epin": ""})
+            except Exception:
+                pass
+            out.append(_mail(uid, item, detail))
+        return out
+
+
+# =====================================================================
+# MailForSpam.com  (no key, public inbox)
+# =====================================================================
+class MailForSpam(Provider):
+    key = "mailforspam"
+    label = "🗑 MailForSpam"
+    BASE = "https://mailforspam.com/api"
+    DOMAIN = "mailforspam.com"
+
+    async def domains(self):
+        return [self.DOMAIN]
+
+    async def create(self, username=None):
+        return Mailbox(f"{_local(username) or rand_str(10)}@{self.DOMAIN}".lower(), self.key)
+
+    async def fetch(self, box, known, with_files=False):
+        d = await P.http("GET", f"{self.BASE}/mailboxes/{box.address}/emails")
+        out = []
+        for item in _rows(d, "emails", "messages", "data", "items"):
+            uid = str(_g(item, "id", "uid"))
+            if not uid or uid in known:
+                continue
+            detail = None
+            try:
+                detail = await P.http("GET", f"{self.BASE}/mailboxes/{box.address}/emails/{uid}")
+            except Exception:
+                pass
+            out.append(_mail(uid, item, detail))
+        return out
+
+
+# =====================================================================
+# HarakiriMail.com  (no key, public inbox)
+# =====================================================================
+class HarakiriMail(Provider):
+    key = "harakiri"
+    label = "🔪 Harakiri"
+    BASE = "https://harakirimail.com/api/v1"
+    DOMAIN = "harakirimail.com"
+
+    async def domains(self):
+        return [self.DOMAIN]
+
+    async def create(self, username=None):
+        return Mailbox(f"{_local(username) or rand_str(10)}@{self.DOMAIN}".lower(), self.key)
+
+    async def fetch(self, box, known, with_files=False):
+        name = box.address.split("@")[0]
+        d = await P.http("GET", f"{self.BASE}/inbox/{name}")
+        out = []
+        for item in _rows(d, "emails", "messages", "data", "items"):
+            uid = str(_g(item, "id", "uid", "_id"))
+            if not uid or uid in known:
+                continue
+            detail = None
+            try:
+                detail = await P.http("GET", f"{self.BASE}/email/{uid}")
+            except Exception:
+                pass
+            out.append(_mail(uid, item, detail))
+        return out
+
+
+# =====================================================================
+# Mail.cx  (no key: Mail.tm-style API under /api; account + bearer token; mail kept 1 hour)
+# =====================================================================
+class MailCx(Provider):
+    key = "mailcx"
+    label = "✖️ Mail.cx"
+    BASE = "https://api.mail.cx/api"
+
+    def __init__(self):
+        self._domains = (0, [])
+
+    async def _domain_list(self):
+        ts, d = self._domains
+        if d and time.time() - ts < 600:
+            return d
+        data = await P.http("GET", f"{self.BASE}/domains")
+        d = []
+        for x in _rows(data, "domains", "data", "items"):
+            name = x if isinstance(x, str) else _g(x, "domain", "name")
+            if name:
+                d.append(str(name))
+        if not d:
+            raise MailError("Mail.cx has no domain right now")
+        self._domains = (time.time(), d)
+        return d
+
+    async def domains(self):
+        return await self._domain_list()
+
+    async def create(self, username=None):
+        dom = random.choice(await self._domain_list())
+        addr = f"{_local(username) or rand_str(10)}@{dom}".lower()
+        pw = secrets.token_urlsafe(12)
+        try:
+            d = await P.http("POST", f"{self.BASE}/accounts",
+                             json={"address": addr, "password": pw}, ok=(200, 201))
+        except P.HttpError as e:
+            if e.status in (409, 422):
+                raise MailError("That name is already taken on Mail.cx. Try another.")
+            raise MailError(f"Mail.cx error ({e.status})")
+        token = _g(d, "token", "access_token")
+        if not token:
+            raise MailError("Mail.cx did not return a token.")
+        return Mailbox(addr, self.key, str(token))
+
+    async def fetch(self, box, known, with_files=False):
+        h = {"Authorization": f"Bearer {box.secret}"}
+        d = await P.http("GET", f"{self.BASE}/messages", headers=h)
+        out = []
+        for item in _rows(d, "messages", "data", "items"):
+            uid = str(_g(item, "id"))
+            if not uid or uid in known:
+                continue
+            detail = None
+            try:
+                detail = await P.http("GET", f"{self.BASE}/messages/{uid}", headers=h)
+            except Exception:
+                pass
+            out.append(_mail(uid, item, detail))
+        return out
+
+
+# =====================================================================
+# Testmail.app  (free key + namespace; 100 mails/month; 1000 API calls/hour per key)
+# address = <namespace>.<tag>@inbox.testmail.app
+# env: TESTMAIL_API_KEY, TESTMAIL_NAMESPACE
+# =====================================================================
+class Testmail(Provider):
+    key = "testmail"
+    label = "🧪 Testmail"
+    URL = "https://api.testmail.app/api/json"
+    DOMAIN = "inbox.testmail.app"
+
+    def available(self):
+        return bool(os.getenv("TESTMAIL_API_KEY", "").strip() and os.getenv("TESTMAIL_NAMESPACE", "").strip())
+
+    async def domains(self):
+        return [self.DOMAIN]
+
+    async def create(self, username=None):
+        ns = os.getenv("TESTMAIL_NAMESPACE", "").strip()
+        tag = (_local(username) or rand_str(10)).lower().replace(".", "-")
+        return Mailbox(f"{ns}.{tag}@{self.DOMAIN}", self.key)
+
+    async def fetch(self, box, known, with_files=False):
+        ns = os.getenv("TESTMAIL_NAMESPACE", "").strip()
+        tag = box.address.split("@")[0][len(ns) + 1:]
+        d = await P.http("GET", self.URL, params={
+            "apikey": os.getenv("TESTMAIL_API_KEY", "").strip(), "namespace": ns, "tag": tag})
+        out = []
+        for item in _rows(d, "emails"):
+            raw = f"{item.get('timestamp', '')}|{item.get('from', '')}|{item.get('subject', '')}"
+            uid = str(_g(item, "id", "messageId")) or hashlib.md5(raw.encode()).hexdigest()
+            if uid in known:
+                continue
+            out.append(_mail(uid, {**item, "date": item.get("timestamp", "")}))
+        return out
+
+
+# =====================================================================
+# TempMailGrab  (free key; free plan = 1 inbox at a time, 24h TTL)
+# env: TEMPMAILGRAB_KEY
+# =====================================================================
+class TempMailGrab(Provider):
+    key = "tmgrab"
+    label = "🎯 TempMailGrab"
+    BASE = "https://tempmailgrab.com/api/v1"
+
+    def available(self):
+        return bool(os.getenv("TEMPMAILGRAB_KEY", "").strip())
+
+    def _h(self):
+        return {"Authorization": f"Bearer {os.getenv('TEMPMAILGRAB_KEY', '').strip()}"}
+
+    async def create(self, username=None):
+        try:
+            d = await P.http("POST", f"{self.BASE}/inbox", json={}, headers=self._h(), ok=(200, 201))
+        except P.HttpError as e:
+            if e.status in (401, 403):
+                raise MailError("TempMailGrab key is invalid.")
+            if e.status in (402, 429):
+                raise MailError("TempMailGrab limit reached (free plan = 1 inbox at a time).")
+            raise MailError(f"TempMailGrab error ({e.status})")
+        addr = _g(d, "address", "email", "inbox_address", "emailAddress")
+        if not addr:
+            raise MailError("TempMailGrab did not return an address.")
+        iid = _g(d, "id", "inbox_id") or addr
+        return Mailbox(str(addr).lower(), self.key, str(iid))
+
+    async def fetch(self, box, known, with_files=False):
+        d = await P.http("GET", f"{self.BASE}/inbox/{box.secret}/messages", headers=self._h())
+        out = []
+        for item in _rows(d, "messages", "data"):
+            uid = str(_g(item, "id"))
+            if not uid or uid in known:
+                continue
+            detail = None
+            if not (item.get("text_body") or item.get("html_body")):
+                try:
+                    detail = await P.http("GET", f"{self.BASE}/messages/{uid}",
+                                          params={"inbox": box.secret}, headers=self._h())
+                except Exception:
+                    pass
+            d2 = {**item, **(detail or {})}
+            d2["from"] = d2.get("sender", "")
+            d2["text"] = d2.get("text_body", "")
+            d2["html"] = d2.get("html_body", "")
+            d2["date"] = d2.get("timestamp", "")
+            otp = d2.get("extracted_otp")
+            out.append(_mail(uid, d2, extra=f"OTP: {otp}" if otp else ""))
+        return out
+
+
+# =====================================================================
+# GrabMail.io  (no key, public inbox, 60 req/min + 1000/day per IP)
+# =====================================================================
+class GrabMail(Provider):
+    key = "grabmail"
+    label = "🪝 GrabMail"
+    BASE = "https://grabmail.io/api/v1"
+    DOMAINS = ["grabmail.io", "mixozia.com", "linqmail.com"]
+
+    async def domains(self):
+        return list(self.DOMAINS)
+
+    async def create(self, username=None):
+        local = (_local(username) or rand_str(10)).lower()
+        return Mailbox(f"{local}@{random.choice(self.DOMAINS)}", self.key)
+
+    async def fetch(self, box, known, with_files=False):
+        lst = await P.http("GET", f"{self.BASE}/mailbox", params={"address": box.address})
+        out = []
+        for item in _rows(lst, "messages"):
+            uid = str(_g(item, "id"))
+            if not uid or uid in known:
+                continue
+            detail = None
+            try:
+                detail = await P.http("GET", f"{self.BASE}/message/{uid}", params={"mailbox": box.address})
+            except Exception:
+                pass
+            out.append(_mail(uid, item, detail))
+        return out
+
+
+# =====================================================================
+# Mailsac  (free key = only 1,500 operations / month, public inbox)
+# env: MAILSAC_KEY. Each poll = 1 op, each mail body = 1 more op -> use by hand, not in Auto.
+# =====================================================================
+class Mailsac(Provider):
+    key = "mailsac"
+    label = "📮 Mailsac"
+    BASE = "https://mailsac.com/api"
+    DOMAIN = "mailsac.com"
+
+    def available(self):
+        return bool(os.getenv("MAILSAC_KEY", "").strip())
+
+    def _h(self):
+        return {"Mailsac-Key": os.getenv("MAILSAC_KEY", "").strip()}
+
+    async def domains(self):
+        return [self.DOMAIN]
+
+    async def create(self, username=None):
+        local = (_local(username) or rand_str(10)).lower()
+        return Mailbox(f"{local}@{self.DOMAIN}", self.key)
+
+    async def fetch(self, box, known, with_files=False):
+        lst = await P.http("GET", f"{self.BASE}/addresses/{box.address}/messages", headers=self._h())
+        out = []
+        for m in lst or []:
+            uid = str(m.get("_id") or "")
+            if not uid or uid in known:
+                continue
+            raw = await P.http("GET", f"{self.BASE}/text/{box.address}/{uid}", headers=self._h(), raw=True)
+            body = (raw or b"").decode("utf-8", "replace").strip()
+            frm = m.get("from") or []
+            if isinstance(frm, list) and frm and isinstance(frm[0], dict):
+                sender = f"{frm[0].get('name', '')} <{frm[0].get('address', '')}>".strip()
+            else:
+                sender = str(frm)
+            out.append(Mail(uid=uid, sender=sender, subject=str(m.get("subject") or ""), body=body,
+                            date=str(m.get("received") or ""), links=extract_links(body)))
+        return out
