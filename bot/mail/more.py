@@ -1,4 +1,4 @@
-"""Extra free providers: Mail.gw, DropMail.me, Maildrop.cc and TempMail.lol (works without a key; a key is optional).
+"""Extra free providers: Mail.gw, DropMail.me, Maildrop.cc and TempMail.lol (needs a free account key: TEMPMAIL_LOL_KEY).
 
 Every HTTP call goes through P.http, so rate limits + health tracking apply automatically."""
 import hashlib
@@ -168,17 +168,18 @@ class Maildrop(Provider):
 
 
 # =====================================================================
-# TempMail.lol  (v2 free tier works WITHOUT a key; TEMPMAIL_LOL_KEY is optional and only
-# gives longer-lived inboxes on a paid plan)
+# TempMail.lol  (since 26 Nov an account key is required -> set TEMPMAIL_LOL_KEY to enable)
 # =====================================================================
 class TempMailLol(Provider):
     key = "tempmaillol"
     label = "🗳 TempMail.lol"
     BASE = "https://api.tempmail.lol/v2"
 
+    def available(self):
+        return bool((config.TEMPMAIL_LOL_KEY or "").strip())
+
     def _headers(self):
-        key = (config.TEMPMAIL_LOL_KEY or "").strip()
-        return {"Authorization": f"Bearer {key}"} if key else {}
+        return {"Authorization": f"Bearer {(config.TEMPMAIL_LOL_KEY or '').strip()}"}
 
     async def create(self, username=None):
         body = {"prefix": _local(username)} if username else {}
