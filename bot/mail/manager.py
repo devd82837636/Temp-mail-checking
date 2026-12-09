@@ -53,6 +53,14 @@ PROVIDERS = {
     )
 }
 
+# Providers that are blocked / dead from Render (Cloudflare challenge, daily limit, no connection).
+# They are switched off unless you list them in the env var ENABLE_PROVIDERS (comma separated), e.g. "grabmail,meowmail".
+import os as _os
+_ON = {x.strip() for x in _os.getenv("ENABLE_PROVIDERS", "").split(",") if x.strip()}
+for _k in ("grabmail", "mailforspam", "harakiri", "meowmail", "devmail"):
+    if _k not in _ON:
+        PROVIDERS.pop(_k, None)
+
 # The poller asks every mailbox every few seconds. Providers with a small free quota must be asked far less
 # often: seconds between two fetches of the SAME mailbox (in between, fetch() just returns "no new mail").
 FETCH_EVERY = {
@@ -85,7 +93,7 @@ for _k, _every in FETCH_EVERY.items():
 
 # Auto rotation. New providers (mail123, inboxes, tmplus, mailforspam, harakiri, mailcx, meowmail, devmail, tmportal) are kept OUT until
 # each one is tested by hand. Mailsac / Testmail / TempMailGrab have tiny free quotas, so they stay manual.
-AUTO_POOL = ["own", "mailtm", "mailgw", "catchmail", "dropmail", "maildrop", "tempmaillol", "guerrilla", "grabmail"]
+AUTO_POOL = ["own", "mailtm", "mailgw", "catchmail", "dropmail", "maildrop", "tempmaillol", "guerrilla"]
 PULL_KEYS = [k for k, p in PROVIDERS.items() if p.kind == "pull"]
 IMAP_KEYS = [k for k, p in PROVIDERS.items() if p.kind == "imap"]
 # anyone who knows the address can read it
