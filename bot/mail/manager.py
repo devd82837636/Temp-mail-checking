@@ -47,7 +47,7 @@ PROVIDERS = {
 }
 # Auto rotation. New providers (mail123, inboxes, tmplus, mailforspam, harakiri, mailcx) are kept OUT until
 # each one is tested by hand. Mailsac / Testmail / TempMailGrab have tiny free quotas, so they stay manual.
-AUTO_POOL = ["own", "mailtm", "mailgw", "catchmail", "dropmail", "maildrop", "tempmaillol", "guerrilla", "grabmail"]
+AUTO_POOL = ["own", "mailtm", "mailgw", "catchmail", "dropmail", "maildrop", "tempmaillol", "guerrilla"]
 PULL_KEYS = [k for k, p in PROVIDERS.items() if p.kind == "pull"]
 IMAP_KEYS = [k for k, p in PROVIDERS.items() if p.kind == "imap"]
 # anyone who knows the address can read it
