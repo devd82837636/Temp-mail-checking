@@ -10,8 +10,8 @@ from .base import Mailbox, MailError
 from .catchmail import Catchmail
 from .more import DropMail, MailGw, Maildrop, TempMailLol
 from .more3 import (
-    GrabMail, HarakiriMail, InboxesCom, Mail123, MailCx, MailForSpam, Mailsac, TempMailGrab, TempMailPlus,
-    Testmail,
+    GrabMail, HarakiriMail, InboxesCom, Mail123, MailCx, Mailosaur, MailForSpam, Mailsac, MailSlurp, MeowMail, TempMailGrab,
+    TempMailPlus, TempMailPortal, Testmail, CatchThis, DevMail,
 )
 from .providers import AliasProvider, Guerrilla, MailTm, OwnDomain
 
@@ -39,21 +39,28 @@ PROVIDERS = {
         MailCx(),
         Testmail(),
         TempMailGrab(),
+        Mailosaur(),
+        MailSlurp(),
+        MeowMail(),
+        DevMail(),
+        CatchThis(),
+        TempMailPortal(),
         OwnDomain(),
         AliasProvider("gmail", "📧 Gmail"),
         AliasProvider("outlook", "📨 Outlook"),
         AliasProvider("hotmail", "📩 Hotmail"),
     )
 }
-# Auto rotation. New providers (mail123, inboxes, tmplus, mailforspam, harakiri, mailcx) are kept OUT until
+# Auto rotation. New providers (mail123, inboxes, tmplus, mailforspam, harakiri, mailcx, meowmail, devmail, tmportal) are kept OUT until
 # each one is tested by hand. Mailsac / Testmail / TempMailGrab have tiny free quotas, so they stay manual.
-AUTO_POOL = ["own", "mailtm", "mailgw", "catchmail", "dropmail", "maildrop", "tempmaillol", "guerrilla"]
+AUTO_POOL = ["own", "mailtm", "mailgw", "catchmail", "dropmail", "maildrop", "tempmaillol", "guerrilla", "grabmail"]
 PULL_KEYS = [k for k, p in PROVIDERS.items() if p.kind == "pull"]
 IMAP_KEYS = [k for k, p in PROVIDERS.items() if p.kind == "imap"]
 # anyone who knows the address can read it
 PUBLIC_INBOX = (
     "guerrilla", "catchmail", "maildrop", "grabmail", "mailsac", "mail123", "inboxes", "tmplus",
-    "mailforspam", "harakiri", "testmail",
+    "mailforspam", "harakiri", "testmail", "mailosaur",
+    "meowmail", "devmail", "tmportal",
 )
 CREATE_TIMEOUT = 25  # seconds per provider, so one slow provider cannot block the others
 
