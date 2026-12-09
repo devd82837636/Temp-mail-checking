@@ -9,12 +9,15 @@ from . import providers as P
 from .base import Mailbox, MailError
 from .catchmail import Catchmail
 from .more import DropMail, MailGw, Maildrop, TempMailLol
-from .more2 import GrabMail, Mailsac
+from .more3 import (
+    GrabMail, HarakiriMail, InboxesCom, Mail123, MailCx, MailForSpam, Mailsac, TempMailGrab, TempMailPlus,
+    Testmail,
+)
 from .providers import AliasProvider, Guerrilla, MailTm, OwnDomain
 
 log = logging.getLogger(__name__)
 
-ratelimit.install(P)  # rate limits + health tracking (+ optional proxy) for every HTTP call
+ratelimit.install(P)  # rate limits + health tracking (+ optional proxy / relay) for every HTTP call
 
 PROVIDERS = {
     p.key: p
@@ -28,16 +31,30 @@ PROVIDERS = {
         Guerrilla(),
         GrabMail(),
         Mailsac(),
+        Mail123(),
+        InboxesCom(),
+        TempMailPlus(),
+        MailForSpam(),
+        HarakiriMail(),
+        MailCx(),
+        Testmail(),
+        TempMailGrab(),
         OwnDomain(),
         AliasProvider("gmail", "📧 Gmail"),
         AliasProvider("outlook", "📨 Outlook"),
         AliasProvider("hotmail", "📩 Hotmail"),
     )
 }
+# Auto rotation. New providers (mail123, inboxes, tmplus, mailforspam, harakiri, mailcx) are kept OUT until
+# each one is tested by hand. Mailsac / Testmail / TempMailGrab have tiny free quotas, so they stay manual.
 AUTO_POOL = ["own", "mailtm", "mailgw", "catchmail", "dropmail", "maildrop", "tempmaillol", "guerrilla", "grabmail"]
 PULL_KEYS = [k for k, p in PROVIDERS.items() if p.kind == "pull"]
 IMAP_KEYS = [k for k, p in PROVIDERS.items() if p.kind == "imap"]
-PUBLIC_INBOX = ("guerrilla", "catchmail", "maildrop", "grabmail", "mailsac")  # anyone who knows the address can read it
+# anyone who knows the address can read it
+PUBLIC_INBOX = (
+    "guerrilla", "catchmail", "maildrop", "grabmail", "mailsac", "mail123", "inboxes", "tmplus",
+    "mailforspam", "harakiri", "testmail",
+)
 CREATE_TIMEOUT = 25  # seconds per provider, so one slow provider cannot block the others
 
 
