@@ -1,6 +1,6 @@
 """English / Hindi texts for the main screens."""
 
-CREDIT = '⚡ Powered by <a href="https://mail.tm">Mail.tm</a>'
+CREDIT = "⚡ Fast & free temporary email"
 
 S = {
     "en": {
