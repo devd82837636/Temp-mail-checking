@@ -61,6 +61,12 @@ for _k in ("grabmail", "mailforspam", "harakiri", "meowmail", "devmail"):
     if _k not in _ON:
         PROVIDERS.pop(_k, None)
 
+# Small free quota -> only for premium users (the bot already hides premium_only providers from free users).
+PREMIUM_ONLY = ("mailsac", "testmail", "tmgrab", "mailosaur", "mailslurp", "grabmail", "catchthis", "devmail", "mail123")
+for _k in PREMIUM_ONLY:
+    if _k in PROVIDERS:
+        PROVIDERS[_k].premium_only = True
+
 # The poller asks every mailbox every few seconds. Providers with a small free quota must be asked far less
 # often: seconds between two fetches of the SAME mailbox (in between, fetch() just returns "no new mail").
 FETCH_EVERY = {
