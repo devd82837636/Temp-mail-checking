@@ -785,3 +785,106 @@ class TempMailPortal(Provider):
                 pass
             out.append(_mail(uid, item, detail))
         return out
+
+
+class UnCorreoTemporal(Provider):
+    """uncorreotemporal.com - no key needed. Field names are read tolerantly (API docs are thin)."""
+    key = "uncorreo"
+    label = "🇪🇸 UnCorreo"
+    BASE = "https://uncorreotemporal.com/api/v1"
+    custom_names = False
+
+    async def create(self, username=None):
+        if username:
+            raise MailError("UnCorreo gives random addresses only. Use /new without a name.")
+        d = await P.http("POST", f"{self.BASE}/mailboxes?ttl_minutes=1440", json={}, ok=(200, 201))
+        addr = _g(d, "address", "email")
+        tok = _g(d, "session_token", "token")
+        if not addr or not tok:
+            raise MailError("UnCorreo did not return an address.")
+        return Mailbox(str(addr).lower(), self.key, str(tok))
+
+    async def fetch(self, box, known, with_files=False):
+        h = {"X-Session-Token": box.secret}
+        d = await P.http("GET", f"{self.BASE}/mailboxes/{box.address}/messages", headers=h)
+        out = []
+        for item in _rows(d, "messages", "data", "items"):
+            uid = str(_g(item, "id"))
+            if not uid or uid in known:
+                continue
+            detail = None
+            try:
+                detail = await P.http("GET", f"{self.BASE}/mailboxes/{box.address}/messages/{uid}", headers=h)
+            except Exception:
+                pass
+            out.append(_mail(uid, item, detail))
+        return out
+
+
+# =====================================================================
+# DuckMail (api.duckmail.sbs) - free, no key, Mail.tm-style API, several public domains.
+# Accounts made through the API are deleted after 24 h. Limits are very high (1000 req/s per IP).
+# =====================================================================
+class DuckMail(Provider):
+    key = "duckmail"
+    label = "🦆 DuckMail"
+    BASE = "https://api.duckmail.sbs"
+
+    def __init__(self):
+        self._domains = (0, [])
+
+    async def _domain_list(self):
+        ts, d = self._domains
+        if d and time.time() - ts < 600:
+            return d
+        data = await P.http("GET", f"{self.BASE}/domains")
+        d = []
+        for x in _rows(data, "hydra:member", "domains", "data", "items"):
+            name = x if isinstance(x, str) else _g(x, "domain", "name")
+            if name:
+                d.append(str(name))
+        if not d:
+            raise MailError("DuckMail has no domain right now")
+        self._domains = (time.time(), d)
+        return d
+
+    async def domains(self):
+        return await self._domain_list()
+
+    async def create(self, username=None):
+        doms = await self._domain_list()
+        user = _local(username) or rand_str(10)
+        if len(user) < 3:
+            user = user + rand_str(3)
+        addr = f"{user}@{random.choice(doms)}".lower()
+        pw = secrets.token_urlsafe(12)
+        try:
+            await P.http("POST", f"{self.BASE}/accounts",
+                         json={"address": addr, "password": pw, "expiresIn": 86400}, ok=(200, 201))
+        except P.HttpError as e:
+            if e.status in (409, 422):
+                raise MailError("That name is already taken on DuckMail. Try another.")
+            raise MailError(f"DuckMail error ({e.status})")
+        d = await P.http("POST", f"{self.BASE}/token", json={"address": addr, "password": pw}, ok=(200, 201))
+        token = _g(d, "token")
+        if not token:
+            raise MailError("DuckMail did not return a token.")
+        return Mailbox(addr, self.key, str(token))
+
+    async def fetch(self, box, known, with_files=False):
+        h = {"Authorization": f"Bearer {box.secret}"}
+        d = await P.http("GET", f"{self.BASE}/messages", headers=h)
+        out = []
+        for item in _rows(d, "hydra:member", "messages", "data", "items"):
+            uid = str(_g(item, "id"))
+            if not uid or uid in known:
+                continue
+            detail = None
+            try:
+                detail = await P.http("GET", f"{self.BASE}/messages/{uid}", headers=h)
+                if isinstance(detail, dict) and isinstance(detail.get("html"), list):
+                    detail = {**detail, "html": "\n".join(str(x) for x in detail["html"])}
+            except Exception:
+                pass
+            out.append(_mail(uid, item, detail))
+        return out
