@@ -12,7 +12,7 @@ from .catchmail import Catchmail
 from .more import DropMail, MailGw, Maildrop, TempMailLol
 from .more3 import (
     GrabMail, HarakiriMail, InboxesCom, Mail123, MailCx, Mailosaur, MailForSpam, Mailsac, MailSlurp, MeowMail, TempMailGrab,
-    TempMailPlus, TempMailPortal, Testmail, CatchThis, DevMail,
+    TempMailPlus, TempMailPortal, Testmail, CatchThis, DevMail, UnCorreoTemporal, DuckMail,
 )
 from .providers import AliasProvider, Guerrilla, MailTm, OwnDomain
 
@@ -46,6 +46,8 @@ PROVIDERS = {
         DevMail(),
         CatchThis(),
         TempMailPortal(),
+        UnCorreoTemporal(),
+        DuckMail(),
         OwnDomain(),
         AliasProvider("gmail", "📧 Gmail"),
         AliasProvider("outlook", "📨 Outlook"),
@@ -57,7 +59,7 @@ PROVIDERS = {
 # They are switched off unless you list them in the env var ENABLE_PROVIDERS (comma separated), e.g. "grabmail,meowmail".
 import os as _os
 _ON = {x.strip() for x in _os.getenv("ENABLE_PROVIDERS", "").split(",") if x.strip()}
-for _k in ("grabmail", "mailforspam", "harakiri", "meowmail", "devmail"):
+for _k in ("mailtm", "mailgw", "grabmail", "mailforspam", "harakiri", "meowmail", "devmail"):
     if _k not in _ON:
         PROVIDERS.pop(_k, None)
 
@@ -71,7 +73,7 @@ for _k in PREMIUM_ONLY:
 # often: seconds between two fetches of the SAME mailbox (in between, fetch() just returns "no new mail").
 FETCH_EVERY = {
     "mailsac": 1800,  # 1,500 operations / MONTH
-    "testmail": 20, "tmgrab": 20, "mailosaur": 20, "mailslurp": 30, "catchthis": 15, "tmportal": 15,
+    "testmail": 20, "tmgrab": 20, "mailosaur": 20, "mailslurp": 30, "catchthis": 15, "tmportal": 15, "uncorreo": 10,
     "meowmail": 20, "mail123": 20, "inboxes": 10, "tmplus": 10, "grabmail": 30,
     "devmail": 600, "mailforspam": 600, "harakiri": 600,  # blocked / broken right now
 }
@@ -106,7 +108,7 @@ IMAP_KEYS = [k for k, p in PROVIDERS.items() if p.kind == "imap"]
 PUBLIC_INBOX = (
     "guerrilla", "catchmail", "maildrop", "grabmail", "mailsac", "mail123", "inboxes", "tmplus",
     "mailforspam", "harakiri", "testmail", "mailosaur",
-    "meowmail", "devmail", "tmportal",
+    "meowmail", "devmail", "tmportal", "uncorreo", "duckmail",
 )
 CREATE_TIMEOUT = 25  # seconds per provider, so one slow provider cannot block the others
 
