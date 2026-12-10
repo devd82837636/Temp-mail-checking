@@ -128,9 +128,11 @@ async def providers_kb(prem: bool, username: str) -> Kb:
     for p in manager.PROVIDERS.values():
         if not p.available():
             continue
-        label = f"🔒 {p.label}" if (p.premium_only and not prem) else p.label
-        row.append(Btn(text=label, callback_data=f"new:{p.key}:{username}"))
-        if len(row) == 2:
+        parts = p.label.split(" ", 1)
+        name = parts[-1][:8]  # short name so 4 buttons fit in one row
+        icon = "🔒" if (p.premium_only and not prem) else (parts[0] if len(parts) > 1 else "")
+        row.append(Btn(text=f"{icon}{name}", callback_data=f"new:{p.key}:{username}"))
+        if len(row) == 4:
             rows.append(row)
             row = []
     if row:
