@@ -44,6 +44,8 @@ HOSTS = {
     "dev-mail.com": ("devmail", 1.2),  # 60 requests/minute, 20 new inboxes/hour per IP
     "catchthis.email": ("catchthis", 1.0),
     "api.tempmailportal.com": ("tmportal", 1.0),
+    "uncorreotemporal.com": ("uncorreo", 1.0),
+    "api.duckmail.sbs": ("duckmail", 0.1),
 }
 
 # connection refused / DNS / SSL / timeout: the host is unreachable, not just unhappy
