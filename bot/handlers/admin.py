@@ -8,7 +8,7 @@ from aiogram.exceptions import TelegramRetryAfter
 from aiogram.filters import Command, CommandObject
 from aiogram.types import Message
 
-from .. import config, db, dbx, poller
+from .. import config, db, dbf, dbx, poller
 from ..payments import TIER_NAME, get_plan, init_payments_db
 
 router = Router()
@@ -161,4 +161,5 @@ async def restore(m: Message, bot: Bot):
     await db.init()
     await init_payments_db()
     await dbx.init()
+    await dbf.init()
     await m.answer("✅ Database restored and upgraded. Everything is back.")
