@@ -11,7 +11,7 @@ from . import config, db
 from .delivery import deliver
 from .limits import is_user_premium
 from .mail import imap_reader, manager
-from .mail.base import Mailbox
+from .mail.base import Mailbox, MailError
 from .mail.mimeparse import parse_mime
 
 log = logging.getLogger(__name__)
@@ -25,10 +25,31 @@ async def poll_address(bot: Bot, a: dict, premium: bool) -> int:
     known = await db.known_uids(a["id"])
     box = Mailbox(a["address"], a["provider"], a.get("secret") or "")
     n = 0
-    for m in await p.fetch(box, known, premium):
+    try:
+        mails = await p.fetch(box, known, premium)
+    except MailError as e:
+        if "session expired" in str(e):
+            await _drop_dead(bot, a)
+        raise
+    for m in mails:
         if await deliver(bot, a, m, premium):
             n += 1
     return n
+
+
+async def _drop_dead(bot: Bot, a: dict):
+    """The provider closed this inbox: it can never receive again, so tell the user."""
+    changed = await db._run(
+        "UPDATE addresses SET active=0, ended=? WHERE id=? AND active=1", (int(time.time()), a["id"])
+    )
+    if changed:
+        try:
+            await bot.send_message(
+                a["user_id"],
+                f"⌛ <code>{a['address']}</code> was closed by the mail service. Create a new one with /new.",
+            )
+        except Exception:
+            pass
 
 
 async def _poll_pull(bot: Bot, tick: int, sem: asyncio.Semaphore):
