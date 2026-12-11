@@ -16,6 +16,9 @@ async def _auth(request):
     uid = await dbx.user_by_key(key) if key else None
     if not uid:
         raise web.HTTPUnauthorized(text="invalid api key")
+    u = await db.get_user(uid)
+    if u and u["banned"]:
+        raise web.HTTPForbidden(text="account banned")
     tier = await user_tier(uid)
     if tier not in API_QUOTA:
         raise web.HTTPPaymentRequired(text="API access needs the Pro or Business plan")
