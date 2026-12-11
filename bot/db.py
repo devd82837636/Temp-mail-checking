@@ -200,6 +200,12 @@ async def expired_addresses(now):
     return await _run("SELECT * FROM addresses WHERE active=1 AND expires<=?", (int(now),), "all")
 
 
+async def expiring_addresses(now, within):
+    return await _run(
+        "SELECT * FROM addresses WHERE active=1 AND expires>? AND expires<=?", (int(now), int(now + within)), "all"
+    )
+
+
 async def purge_old(cutoff):
     await _run(
         "DELETE FROM messages WHERE addr_id IN (SELECT id FROM addresses WHERE active=0 AND ended<?)",
