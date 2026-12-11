@@ -7,11 +7,11 @@ from aiogram import BaseMiddleware, Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import BotCommand
+from aiogram.types import BotCommand, CallbackQuery, Message
 from aiohttp import web
 
-from . import api, config, db, dbx, poller, webhook
-from .handlers import admin, extra, sponsor, user
+from . import api, config, db, dbf, dbx, i18n, jobs, poller, webhook
+from .handlers import admin, extra, features, sponsor, user
 from .payments import init_payments_db
 from .payments import router as payments_router
 
@@ -31,7 +31,8 @@ class AccessMiddleware(BaseMiddleware):
                 return None
             lang = (row or {}).get("lang")
             if not lang:  # first time: detect from the Telegram app language
-                lang = "hi" if (u.language_code or "").startswith("hi") else "en"
+                code = (u.language_code or "")[:2].lower()
+                lang = code if code in i18n.S else "en"
                 await dbx.set_lang(u.id, lang)
             data["lang"] = lang
         return await handler(event, data)
@@ -57,6 +58,44 @@ class ThrottleMiddleware(BaseMiddleware):
         return await handler(event, data)
 
 
+class FloodMiddleware(BaseMiddleware):
+    """Too many messages/taps in a short time: ignore the user for a short while (admins are exempt)."""
+
+    def __init__(self, limit: int = 12, window: float = 10.0, mute: float = 30.0):
+        self.limit, self.window, self.mute = limit, window, mute
+        self.hits = {}
+        self.muted = {}
+
+    async def __call__(self, handler, event, data):
+        u = data.get("event_from_user")
+        if not u or u.id in config.ADMIN_IDS:
+            return await handler(event, data)
+        now = time.monotonic()
+        if self.muted.get(u.id, 0) > now:
+            if isinstance(event, CallbackQuery):
+                try:
+                    await event.answer("Slow down 🙂")
+                except Exception:
+                    pass
+            return None
+        q = [t for t in self.hits.get(u.id, []) if now - t < self.window]
+        q.append(now)
+        self.hits[u.id] = q
+        if len(self.hits) > 5000:
+            self.hits = {k: v for k, v in self.hits.items() if v and now - v[-1] < self.window}
+            self.muted = {k: v for k, v in self.muted.items() if v > now}
+        if len(q) > self.limit:
+            self.muted[u.id] = now + self.mute
+            self.hits[u.id] = []
+            if isinstance(event, Message):
+                try:
+                    await event.answer(f"⏳ Too many requests. Please wait {int(self.mute)} seconds.")
+                except Exception:
+                    pass
+            return None
+        return await handler(event, data)
+
+
 async def main():
     if not config.BOT_TOKEN:
         raise SystemExit("BOT_TOKEN is missing. Copy .env.example to .env and fill it.")
@@ -65,6 +104,7 @@ async def main():
     await db.init()
     await init_payments_db()
     await dbx.init()
+    await dbf.init()
 
     bot = Bot(
         config.BOT_TOKEN,
@@ -72,10 +112,13 @@ async def main():
     )
     dp = Dispatcher(storage=MemoryStorage())
     dp.update.outer_middleware(AccessMiddleware())
+    dp.message.outer_middleware(FloodMiddleware())
+    dp.callback_query.outer_middleware(FloodMiddleware())
     dp.message.outer_middleware(ThrottleMiddleware(3.0))
     dp.message.outer_middleware(sponsor.SponsorGate())  # force-subscribe on every command
     dp.callback_query.outer_middleware(sponsor.SponsorGate())  # ... and every button
     dp.include_router(sponsor.router)  # force-subscribe + join requests
+    dp.include_router(features.router)  # settings, block, search, pin, coupons, new admin panel (before extra)
     dp.include_router(extra.router)  # its /admin help replaces the old one in admin.py
     dp.include_router(admin.router)
     dp.include_router(user.router)
@@ -92,10 +135,18 @@ async def main():
         BotCommand(command="premium", description="👑 Buy Premium (UPI/Stars)"),
         BotCommand(command="profile", description="📊 View your profile and usage stats"),
         BotCommand(command="invite", description="🔗 Get your referral link"),
-        BotCommand(command="lang", description="🌐 Change language (Hindi/English)"),
+        BotCommand(command="lang", description="🌐 Change language"),
         BotCommand(command="domains", description="🌍 List available email domains"),
         BotCommand(command="apikey", description="🔑 Get your Developer API Key (Pro/Business)"),
         BotCommand(command="export", description="📤 Export mailbox data (Premium)"),
+        BotCommand(command="search", description="🔎 Search your mails"),
+        BotCommand(command="block", description="🚫 Block a sender"),
+        BotCommand(command="settings", description="⚙️ Settings (silent, quiet hours, summary)"),
+        BotCommand(command="redeem", description="🎟 Redeem a coupon code"),
+        BotCommand(command="mydata", description="🗂 Download your data"),
+        BotCommand(command="faq", description="❓ Frequently asked questions"),
+        BotCommand(command="privacy", description="🔒 Privacy"),
+        BotCommand(command="whatsnew", description="🆕 What's new"),
         BotCommand(command="admin", description="⚙️ Admin Panel (Owner Only)"),
     ])
 
@@ -106,7 +157,8 @@ async def main():
     await web.TCPSite(runner, "0.0.0.0", config.PORT).start()
     log.info("web server on :%s", config.PORT)
 
-    tasks = [asyncio.create_task(poller.run(bot)), asyncio.create_task(poller.backup_loop(bot))]
+    tasks = [asyncio.create_task(poller.run(bot)), asyncio.create_task(poller.backup_loop(bot)),
+             asyncio.create_task(jobs.run(bot))]
 
     if config.ADMIN_IDS:
         msg = "✅ Bot started."
