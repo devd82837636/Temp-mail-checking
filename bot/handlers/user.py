@@ -12,6 +12,8 @@ from aiogram.types import KeyboardButton, Message, ReplyKeyboardMarkup
 from .. import config, db, dbx, limits, poller
 from ..fmt import esc, left, mail_text, sender_name, short
 from ..i18n import CREDIT, t
+from ..i18n_x import tr
+from .rewards import invite_kb
 from ..limits import has_tier, is_user_premium
 from ..mail import manager
 from ..mail.base import MailError
@@ -256,8 +258,8 @@ async def cb_new(c: CallbackQuery, lang: str = "en"):
 async def render_inbox(a: dict):
     msgs = await db.list_messages(a["id"], 10)
     text = (
-        f"📥 <b>Inbox</b>\n<code>{esc(a['address'])}</code>\n⏳ {left(a['expires'])} left\n\n"
-        + ("No mails yet. New mails appear here automatically." if not msgs else f"Latest {len(msgs)} mail(s):")
+        f"📥 <b>{tr('inbox')}</b>\n<code>{esc(a['address'])}</code>\n⏳ {tr('left', t=left(a['expires']))}\n\n"
+        + (tr("empty") if not msgs else tr("latest", n=len(msgs)))
     )
     rows = [
         [Btn(
@@ -267,13 +269,13 @@ async def render_inbox(a: dict):
         for x in msgs
     ]
     rows.append([
-        Btn(text="🔄 Refresh", callback_data=f"refresh:{a['id']}"),
-        Btn(text="⏱ Extend", callback_data=f"extend:{a['id']}"),
-        Btn(text="🗑 Delete", callback_data=f"del:{a['id']}"),
+        Btn(text="🔄 " + tr("refresh"), callback_data=f"refresh:{a['id']}"),
+        Btn(text="⏱ " + tr("extend"), callback_data=f"extend:{a['id']}"),
+        Btn(text="🗑 " + tr("delete"), callback_data=f"del:{a['id']}"),
     ])
     rows.append([
-        Btn(text=("📍 Unpin" if a.get("pinned") else "📌 Pin"), callback_data=f"pin:{a['id']}"),
-        Btn(text="❓ Mail not received?", callback_data=f"nomail:{a['id']}"),
+        Btn(text=("📍 " + tr("unpin") if a.get("pinned") else "📌 " + tr("pin")), callback_data=f"pin:{a['id']}"),
+        Btn(text="❓ " + tr("nomail"), callback_data=f"nomail:{a['id']}"),
     ])
     return text, Kb(inline_keyboard=rows)
 
@@ -341,9 +343,9 @@ async def cb_msg(c: CallbackQuery):
 async def cmd_my(m: Message):
     lst = await db.list_addresses(m.from_user.id)
     if not lst:
-        await m.answer("No active emails. Tap 📧 New Email.")
+        await m.answer(tr("none"))
         return
-    text = "📋 <b>Your emails</b>\n\n" + "\n".join(
+    text = f"📋 <b>{tr('my')}</b>\n\n" + "\n".join(
         f"{i}. <code>{esc(a['address'])}</code> · {left(a['expires'])}" for i, a in enumerate(lst, 1)
     )
     rows = [
@@ -381,7 +383,7 @@ async def cb_del(c: CallbackQuery):
         return
     await db.deactivate(a["id"])
     await manager.delete_mailbox(a)
-    await safe_edit(c, f"🗑 Deleted <code>{esc(a['address'])}</code>")
+    await safe_edit(c, f"🗑 {tr('deleted')}: <code>{esc(a['address'])}</code>")
     await c.answer("Deleted")
 
 
@@ -392,18 +394,18 @@ async def cmd_delete(m: Message, lang: str = "en"):
         await m.answer(t(lang, "no_email"))
         return
     kb = Kb(inline_keyboard=[[
-        Btn(text="🗑 Yes, delete", callback_data=f"del:{a['id']}"),
-        Btn(text="❌ Cancel", callback_data="delcancel"),
+        Btn(text="🗑 " + tr("yes"), callback_data=f"del:{a['id']}"),
+        Btn(text="❌ " + tr("cancel"), callback_data="delcancel"),
     ]])
     await m.answer(
-        f"Delete this email?\n<code>{esc(a['address'])}</code>\nThe address will stop receiving mails.",
+        f"{tr('delq')}\n<code>{esc(a['address'])}</code>",
         reply_markup=kb,
     )
 
 
 @router.callback_query(F.data == "delcancel")
 async def cb_delcancel(c: CallbackQuery):
-    await safe_edit(c, "Cancelled.")
+    await safe_edit(c, tr("cancelled"))
     await c.answer()
 
 
@@ -447,7 +449,8 @@ async def cmd_profile(m: Message):
         f"Active addresses: {await db.count_active(uid)}/{lim.max_addresses}\n"
         f"New addresses: {new_addr}\nCustom name: {custom}\n"
         f"Mails today: {daily}\nReferrals: {u.get('ref_count', 0)}"
-        + ("" if prem else "\n\n💎 Upgrade: /premium")
+        + ("" if prem else "\n\n💎 Upgrade: /premium"),
+        reply_markup=invite_kb(),
     )
 
 
@@ -460,4 +463,4 @@ async def cmd_invite(m: Message):
         f"Every friend who joins gives you +{config.REF_REWARD_DAYS} days Premium (max {config.REF_MAX} friends)."
         if config.REF_REWARD_DAYS else "Share the bot with your friends!"
     )
-    await m.answer(f"🎁 <b>Invite friends</b>\n\n{reward}\n\nYour link:\n{link}")
+    await m.answer(f"🎁 <b>Invite friends</b>\n\n{reward}\n\nYour link:\n{link}", reply_markup=invite_kb())
