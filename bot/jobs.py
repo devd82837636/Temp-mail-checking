@@ -4,6 +4,8 @@ import logging
 import time
 
 from aiogram import Bot
+from aiogram.types import InlineKeyboardButton as Btn
+from aiogram.types import InlineKeyboardMarkup as Kb
 
 from . import config, db, dbf, dbx
 from .mail import manager
@@ -72,6 +74,36 @@ async def _daily(bot: Bot):
     await _send_summaries(bot)
 
 
+async def _premium_reminders(bot: Bot):
+    """3 days and 1 day before Premium ends. Only 10 AM to 9 PM IST."""
+    if not 10 <= time.gmtime(time.time() + IST).tm_hour < 21:
+        return
+    now = int(time.time())
+    rows = await db._run(
+        "SELECT user_id, until FROM premium WHERE until>? AND until<=?", (now, now + 3 * 86400), "all"
+    )
+    for r in rows:
+        uid, until = r["user_id"], r["until"]
+        days = 1 if until - now <= 86400 else 3
+        key = f"prem_rem:{uid}:{until}:{days}"
+        if await dbx.get_setting(key, ""):
+            continue
+        await dbx.set_setting(key, "1")  # first, so it is never sent twice
+        u = await db.get_user(uid)
+        if not u or u["banned"]:
+            continue
+        end = time.strftime("%d %b, %I:%M %p", time.gmtime(until + IST))
+        try:
+            await bot.send_message(
+                uid,
+                f"⏰ <b>Premium ends within {days} day{'s' if days > 1 else ''}</b>\n\nValid till {end} IST.",
+                reply_markup=Kb(inline_keyboard=[[Btn(text="💎 Renew", callback_data="buy_premium")]]),
+            )
+        except Exception:
+            pass
+        await asyncio.sleep(0.05)
+
+
 async def _scheduled(bot: Bot):
     if not config.ADMIN_IDS:
         return
@@ -87,7 +119,7 @@ async def _scheduled(bot: Bot):
 async def run(bot: Bot):
     await asyncio.sleep(20)
     while True:
-        for job in (_scheduled, _daily):
+        for job in (_scheduled, _daily, _premium_reminders):
             try:
                 await job(bot)
             except asyncio.CancelledError:
@@ -95,4 +127,5 @@ async def run(bot: Bot):
             except Exception as e:
                 log.warning("job %s failed: %s", job.__name__, e)
         await asyncio.sleep(30)
-      
+
+    
