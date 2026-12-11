@@ -68,8 +68,33 @@ async def poll_imap(bot: Bot, key: str):
                     await deliver(bot, a, mail, await is_user_premium(a["user_id"]))
 
 
+_warned: set = set()
+
+
+async def warn_expiring(bot: Bot):
+    """Tell the user 5 minutes before an address expires (once per address), with an Extend button."""
+    from aiogram.types import InlineKeyboardButton as Btn, InlineKeyboardMarkup as Kb
+
+    for a in await db.expiring_addresses(time.time(), 300):
+        if a["id"] in _warned or (a.get("pinned") and await is_user_premium(a["user_id"])):
+            continue
+        _warned.add(a["id"])
+        if len(_warned) > 5000:
+            _warned.clear()
+        try:
+            await bot.send_message(
+                a["user_id"],
+                f"⏳ <code>{a['address']}</code> expires in about 5 minutes.",
+                reply_markup=Kb(inline_keyboard=[[Btn(text="⏱ Extend", callback_data=f"extend:{a['id']}")]]),
+            )
+        except Exception:
+            pass
+
+
 async def expire_old(bot: Bot):
     for a in await db.expired_addresses(time.time()):
+        if a.get("pinned") and await is_user_premium(a["user_id"]):
+            continue  # pinned by a Premium user: never expires (until the premium ends)
         await db.deactivate(a["id"])
         await manager.delete_mailbox(a)
         try:
@@ -123,8 +148,10 @@ async def run(bot: Bot):
                 for key in config.ALIAS_ACCOUNTS:
                     await poll_imap(bot, key)
             if tick % 12 == 0:
+                await warn_expiring(bot)
                 await expire_old(bot)
         except Exception:
             log.exception("poll loop error")
         tick += 1
         await asyncio.sleep(max(1.0, config.POLL_TICK - (time.time() - started)))
+        
