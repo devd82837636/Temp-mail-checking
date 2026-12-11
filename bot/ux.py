@@ -1,6 +1,8 @@
 """Small helpers that make the bot look polished: friendly errors and retry buttons."""
 import re
 
+from .i18n_x import tr
+
 from aiogram.types import InlineKeyboardButton as Btn
 from aiogram.types import InlineKeyboardMarkup as Kb
 
@@ -11,7 +13,7 @@ def friendly(text: str) -> str:
     """Raw provider errors (HTTP 403 [cloudflare] ...) are for the admin log, not for users."""
     text = (text or "").strip()
     if not text or _TECH.search(text):
-        return "This mail service is busy right now. Please try again, or use ⚡ Auto."
+        return tr("busy")
     return text
 
 
