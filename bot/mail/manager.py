@@ -113,10 +113,29 @@ PUBLIC_INBOX = (
 CREATE_TIMEOUT = 25  # seconds per provider, so one slow provider cannot block the others
 
 
+# Average time (seconds) each provider needed to create an address. Auto prefers the fast ones.
+_LAT = {}
+
+
+def _note_latency(key, seconds):
+    n, avg = _LAT.get(key, (0, seconds))
+    n = min(n + 1, 20)
+    _LAT[key] = (n, avg + (seconds - avg) / n)
+
+
+def speed_text() -> str:
+    if not _LAT:
+        return "⚡ No data yet. Speeds appear after addresses were created."
+    rows = sorted(_LAT.items(), key=lambda kv: kv[1][1])
+    return "⚡ <b>Provider speed</b> (time to create an address)\n\n" + "\n".join(
+        f"{i}. <b>{k}</b> · {avg:.1f}s · {n} sample(s)" for i, (k, (n, avg)) in enumerate(rows, 1)
+    )
+
+
 def _auto_order():
     pool = [k for k in AUTO_POOL if k in PROVIDERS and PROVIDERS[k].available()]
     random.shuffle(pool)  # rotate, so users do not always get the same domain
-    pool.sort(key=lambda k: not health.healthy(k))  # healthy ones first (stable)
+    pool.sort(key=lambda k: (not health.healthy(k), int(_LAT.get(k, (0, 0.0))[1] // 2)))  # healthy first, then fast (2s buckets)
     return pool
 
 
@@ -133,7 +152,10 @@ async def create_mailbox(provider: str, username=None) -> Mailbox:
                 continue  # paused: try the others first (they are sorted before it anyway)
             raise MailError("This provider is paused for a few minutes. Please use ⚡ Auto or another one.")
         try:
-            return await asyncio.wait_for(p.create(username), CREATE_TIMEOUT)
+            started = time.monotonic()
+            box = await asyncio.wait_for(p.create(username), CREATE_TIMEOUT)
+            _note_latency(key, time.monotonic() - started)
+            return box
         except MailError as e:
             last = e
             if not auto:
@@ -183,3 +205,4 @@ async def list_domains() -> dict:
 def provider_health():
     keys = [k for k in PULL_KEYS if PROVIDERS[k].available()]
     return health.report(keys)
+    
