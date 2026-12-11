@@ -11,7 +11,7 @@ from aiogram.types import BotCommand, CallbackQuery, Message
 from aiohttp import web
 
 from . import api, config, db, dbf, dbx, i18n, jobs, poller, webhook
-from .handlers import admin, extra, features, sponsor, user
+from .handlers import admin, extra, features, onboard, sponsor, user
 from .payments import init_payments_db
 from .payments import router as payments_router
 
@@ -118,6 +118,7 @@ async def main():
     dp.message.outer_middleware(sponsor.SponsorGate())  # force-subscribe on every command
     dp.callback_query.outer_middleware(sponsor.SponsorGate())  # ... and every button
     dp.include_router(sponsor.router)  # force-subscribe + join requests
+    dp.include_router(onboard.router)
     dp.include_router(features.router)  # settings, block, search, pin, coupons, new admin panel (before extra)
     dp.include_router(extra.router)  # its /admin help replaces the old one in admin.py
     dp.include_router(admin.router)
@@ -169,7 +170,7 @@ async def main():
         except Exception:
             pass
 
-    await bot.delete_webhook(drop_pending_updates=True)
+    await bot.delete_webhook(drop_pending_updates=False)
     try:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
