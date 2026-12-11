@@ -15,6 +15,7 @@ from ..i18n import CREDIT, t
 from ..limits import has_tier, is_user_premium
 from ..mail import manager
 from ..mail.base import MailError
+from ..ux import friendly, retry_kb
 from ..payments import TIER_NAME, _show_plans, get_plan, grant_premium
 from .sponsor import gate
 
@@ -195,17 +196,18 @@ async def cb_new(c: CallbackQuery, lang: str = "en"):
         return
     if await db.count_active(uid) >= lim.max_addresses:
         await c.answer()
-        await c.message.answer(
+        await safe_edit(
+            c,
             f"⛔ You already have {lim.max_addresses} active addresses.\n"
             "Delete one in 📋 My Emails" + ("." if prem else " or get Premium for more."),
-            reply_markup=None if prem else upgrade_kb(),
+            None if prem else upgrade_kb(),
         )
         return
     if not prem:
         msg = await daily_block(uid, lang) or (await custom_block(uid, lang) if username else None)
         if msg:
             await c.answer()
-            await c.message.answer(msg, reply_markup=upgrade_kb())
+            await safe_edit(c, msg, upgrade_kb())
             return
     await c.answer("Creating…")
 
@@ -215,7 +217,7 @@ async def cb_new(c: CallbackQuery, lang: str = "en"):
         try:
             box = await manager.create_mailbox(provider, username or None)
         except MailError as e:
-            await c.message.answer(f"❌ {esc(str(e))}")
+            await safe_edit(c, f"❌ {esc(friendly(str(e)))}", retry_kb(provider, username))
             return
         try:
             aid = await db.add_address(uid, box.address, box.provider, box.secret, expires)
@@ -223,7 +225,7 @@ async def cb_new(c: CallbackQuery, lang: str = "en"):
         except db.IntegrityError:
             continue
     if not aid:
-        await c.message.answer("❌ Could not create an address, please try again.")
+        await safe_edit(c, "❌ Could not create an address, please try again.", retry_kb(provider, username))
         return
 
     if username and not prem:
@@ -265,6 +267,7 @@ async def render_inbox(a: dict):
         Btn(text="⏱ Extend", callback_data=f"extend:{a['id']}"),
         Btn(text="🗑 Delete", callback_data=f"del:{a['id']}"),
     ])
+    rows.append([Btn(text=("📍 Unpin" if a.get("pinned") else "📌 Pin"), callback_data=f"pin:{a['id']}")])
     return text, Kb(inline_keyboard=rows)
 
 
