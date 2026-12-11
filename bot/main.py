@@ -10,8 +10,9 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import BotCommand, CallbackQuery, Message
 from aiohttp import web
 
+from .i18n_x import LANG
 from . import api, config, db, dbf, dbx, i18n, jobs, poller, webhook
-from .handlers import admin, extra, features, onboard, sponsor, user
+from .handlers import admin, extra, features, onboard, rewards, sponsor, user
 from .payments import init_payments_db
 from .payments import router as payments_router
 
@@ -35,6 +36,7 @@ class AccessMiddleware(BaseMiddleware):
                 lang = code if code in i18n.S else "en"
                 await dbx.set_lang(u.id, lang)
             data["lang"] = lang
+            LANG.set(lang)
         return await handler(event, data)
 
 
@@ -119,6 +121,7 @@ async def main():
     dp.callback_query.outer_middleware(sponsor.SponsorGate())  # ... and every button
     dp.include_router(sponsor.router)  # force-subscribe + join requests
     dp.include_router(onboard.router)
+    dp.include_router(rewards.router)
     dp.include_router(features.router)  # settings, block, search, pin, coupons, new admin panel (before extra)
     dp.include_router(extra.router)  # its /admin help replaces the old one in admin.py
     dp.include_router(admin.router)
@@ -145,6 +148,8 @@ async def main():
         BotCommand(command="settings", description="⚙️ Settings (silent, quiet hours, summary)"),
         BotCommand(command="redeem", description="🎟 Redeem a coupon code"),
         BotCommand(command="mydata", description="🗂 Download your data"),
+        BotCommand(command="checkin", description="📅 Daily check-in"),
+        BotCommand(command="top", description="🏆 Referral leaderboard"),
         BotCommand(command="faq", description="❓ Frequently asked questions"),
         BotCommand(command="privacy", description="🔒 Privacy"),
         BotCommand(command="whatsnew", description="🆕 What's new"),
