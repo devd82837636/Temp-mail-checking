@@ -148,10 +148,12 @@ async def _get_payment(pid: int):
         return await cur.fetchone()
 
 
-async def _set_status(pid: int, status: str):
+async def _claim(pid: int, status: str) -> bool:
+    """Moves a payment out of 'pending' exactly once, even if two admins tap together."""
     async with aiosqlite.connect(DB_PATH) as db:
-        await db.execute("UPDATE payments SET status=? WHERE id=?", (status, pid))
+        cur = await db.execute("UPDATE payments SET status=? WHERE id=? AND status='pending'", (status, pid))
         await db.commit()
+        return cur.rowcount == 1
 
 
 def _fmt(ts: int) -> str:
@@ -353,15 +355,16 @@ async def admin_decide(c: CallbackQuery, bot: Bot):
         return
     _, user_id, key, _ = row
     p = PLANS[key]
+    if not await _claim(int(pid), "approved" if action == "ok" else "rejected"):
+        await c.answer("Already handled.", show_alert=True)
+        return
     if action == "ok":
         until = await grant_premium(user_id, p["days"], p["tier"])
-        await _set_status(int(pid), "approved")
         await bot.send_message(
             user_id, f"🎉 Payment verified! {TIER_NAME[p['tier']]} active till {_fmt(until)}."
         )
         await c.message.edit_caption(caption=c.message.caption + "\n\n✅ APPROVED", parse_mode="HTML")
     else:
-        await _set_status(int(pid), "rejected")
         await bot.send_message(user_id, "❌ Payment could not be verified. Contact support with a proper screenshot.")
         await c.message.edit_caption(caption=c.message.caption + "\n\n❌ REJECTED", parse_mode="HTML")
     await c.answer("Done")
