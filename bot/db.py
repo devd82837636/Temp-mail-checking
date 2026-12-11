@@ -179,7 +179,7 @@ async def extend(aid, new_expires, inc_counter=True):
 async def active_by_providers(providers):
     q = ",".join("?" * len(providers))
     return await _run(
-        f"SELECT * FROM addresses WHERE active=1 AND provider IN ({q})", tuple(providers), "all"
+        f"SELECT * FROM addresses WHERE active=1 AND provider IN ({q}) AND user_id NOT IN (SELECT user_id FROM users WHERE banned=1)", tuple(providers), "all"
     )
 
 
@@ -192,7 +192,7 @@ async def count_active_provider(provider) -> int:
 
 async def find_active_by_address(address):
     return await _run(
-        "SELECT * FROM addresses WHERE active=1 AND address=?", (address.lower(),), "all"
+        "SELECT * FROM addresses WHERE active=1 AND address=? AND user_id NOT IN (SELECT user_id FROM users WHERE banned=1)", (address.lower(),), "all"
     )
 
 
