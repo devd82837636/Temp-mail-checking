@@ -127,5 +127,4 @@ async def run(bot: Bot):
             except Exception as e:
                 log.warning("job %s failed: %s", job.__name__, e)
         await asyncio.sleep(30)
-
-    
+      
