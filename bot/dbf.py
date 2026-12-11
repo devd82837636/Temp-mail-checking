@@ -1,15 +1,27 @@
 """Extra tables for the newer features: blocked senders, prefs, coupons, scheduled broadcasts, pins."""
 import re
+import sqlite3
 import time
 from email.utils import parseaddr
 
 import aiosqlite
 
 from . import config
-from .db import _run
+from .db import _run as _raw
 
 PREF_FIELDS = ("silent", "quiet", "autodel", "summary")
 PREF_DEFAULTS = {"silent": 0, "quiet": 0, "autodel": 0, "summary": 1}
+
+
+async def _run(sql, args=(), mode="count"):
+    """Like db._run, but creates the new tables if the database file was replaced by an older backup."""
+    try:
+        return await _raw(sql, args, mode)
+    except sqlite3.OperationalError as e:
+        if "no such table" in str(e) or "no such column" in str(e):
+            await init()
+            return await _raw(sql, args, mode)
+        raise
 
 
 async def init():
