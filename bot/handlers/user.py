@@ -104,6 +104,10 @@ async def start(m: Message, command: CommandObject, is_new_user: bool = False, l
             except Exception:
                 pass
     await m.answer(t(lang, "welcome"), reply_markup=MAIN_KB)
+    if is_new_user:
+        from .onboard import start_tutorial
+
+        await start_tutorial(m)
 
 
 @router.message(Command("help"))
@@ -267,7 +271,10 @@ async def render_inbox(a: dict):
         Btn(text="⏱ Extend", callback_data=f"extend:{a['id']}"),
         Btn(text="🗑 Delete", callback_data=f"del:{a['id']}"),
     ])
-    rows.append([Btn(text=("📍 Unpin" if a.get("pinned") else "📌 Pin"), callback_data=f"pin:{a['id']}")])
+    rows.append([
+        Btn(text=("📍 Unpin" if a.get("pinned") else "📌 Pin"), callback_data=f"pin:{a['id']}"),
+        Btn(text="❓ Mail not received?", callback_data=f"nomail:{a['id']}"),
+    ])
     return text, Kb(inline_keyboard=rows)
 
 
