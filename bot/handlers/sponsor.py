@@ -490,4 +490,42 @@ async def _approve(bot: Bot, chat_id: int, users):
             ok += 1
         except Exception:  # request withdrawn / already handled
             fail += 1
-        await remove_request(chat
+        await remove_request(chat_id, uid)
+        await asyncio.sleep(0.2)
+    return ok, fail
+
+
+async def _approve_many(bot: Bot, admin_chat: int, jobs):
+    ok = fail = 0
+    for chat_id, users in jobs:
+        o, f = await _approve(bot, chat_id, users)
+        ok, fail = ok + o, fail + f
+    await bot.send_message(admin_chat, f"✅ Approved: {ok}, skipped: {fail}")
+
+
+@router.message(Command("approverequests"))
+async def approve_requests(m: Message, bot: Bot, command: CommandObject):
+    if not is_admin(m):
+        return
+    chat_filter = limit = None
+    for a in (command.args or "").split():
+        if a.lstrip("-").isdigit():
+            if a.startswith("-"):
+                chat_filter = int(a)
+            else:
+                limit = int(a)
+    chans = [s for s in await list_sponsors() if s["mode"] == "request" and isinstance(s["chat_id"], int)
+             and (chat_filter is None or s["chat_id"] == chat_filter)]
+    if not chans:
+        await m.answer("No join-request ('request' mode) channel found.")
+        return
+    jobs = []
+    for s in chans:
+        users = await request_users(s["chat_id"])
+        jobs.append((s["chat_id"], users[:limit] if limit else users))
+    total = sum(len(u) for _, u in jobs)
+    if not total:
+        await m.answer("No stored requests.")
+        return
+    await m.answer(f"Approving {total} requests in the background…")
+    asyncio.create_task(_approve_many(bot, m.chat.id, jobs))
