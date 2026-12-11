@@ -35,17 +35,18 @@ def is_admin(m: Message) -> bool:
 # ---------------------------------------------------------------- language
 @router.message(Command("lang"))
 async def cmd_lang(m: Message):
-    kb = Kb(inline_keyboard=[[
-        Btn(text="🇬🇧 English", callback_data="lang:en"),
-        Btn(text="🇮🇳 हिन्दी", callback_data="lang:hi"),
-    ]])
+    names = list(i18n.LANG_NAMES.items())
+    kb = Kb(inline_keyboard=[
+        [Btn(text=n, callback_data=f"lang:{code}") for code, n in names[i:i + 2]]
+        for i in range(0, len(names), 2)
+    ])
     await m.answer("🌐 Choose language / भाषा चुनें:", reply_markup=kb)
 
 
 @router.callback_query(F.data.startswith("lang:"))
 async def cb_lang(c: CallbackQuery):
     code = c.data.split(":")[1]
-    if code not in ("en", "hi"):
+    if code not in i18n.S:
         await c.answer()
         return
     await dbx.set_lang(c.from_user.id, code)
