@@ -43,24 +43,33 @@ def clean_body(s: str) -> str:
 
 
 # ---------- OTP detection ----------
+_NUM = r"(?<!\w)(\d{3}[- ]\d{3}|\d{4,8})(?![\w-])"
+_KEY = r"\b(?:code|otp|pin|passcode|password|verification|verify|token)\b"
+# (pattern, strict): strict = the text clearly says "this is the code"
 _OTP = [
-    re.compile(
-        r"(?i)(?:code|otp|pin|passcode|verification|verify|token)\D{0,40}?\b(\d{3}[- ]\d{3}|\d{4,8})\b"
-    ),
-    re.compile(
-        r"(?i)\b(\d{4,8})\b\s*(?:is|=)\s*(?:your|the)\s*(?:[\w-]+\s+){0,2}?(?:code|otp|pin)\b"
-    ),
+    (re.compile(rf"(?i){_KEY}\s*(?:is\b|:|=|-)\s*{_NUM}"), True),
+    (re.compile(rf"(?i){_NUM}\s*(?:is|=)\s*(?:your|the)\s*(?:[\w-]+\s+){{0,2}}?(?:code|otp|pin|passcode)\b"), True),
+    (re.compile(rf"(?i){_KEY}[^.\n]{{0,40}}?(?:\bis\b|:)\s*{_NUM}"), True),
+    (re.compile(rf"(?i){_KEY}\D{{0,40}}?{_NUM}"), False),
 ]
+_NOT_CODE = re.compile(r"(?i)(?:\b(?:zip|postal|post|area|country|promo|coupon|order|invoice|copyright)\b|©)")
 
 
 def find_otp(*texts):
     for t in texts:
         if not t:
             continue
-        for pat in _OTP:
-            m = pat.search(t)
-            if m:
-                return re.sub(r"[- ]", "", m.group(1))
+        for pat, strict in _OTP:
+            pos = 0
+            while m := pat.search(t, pos):
+                pos = m.start() + 1
+                num = re.sub(r"[- ]", "", m.group(1))
+                around = t[max(0, m.start(1) - 14): m.start(1)]
+                if _NOT_CODE.search(around):
+                    continue
+                if not strict and re.fullmatch(r"(?:19|20)\d\d", num):  # a year, not a code
+                    continue
+                return num
     return None
 
 
