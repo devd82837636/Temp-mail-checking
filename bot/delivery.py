@@ -9,6 +9,7 @@ from aiogram.types import InlineKeyboardButton as Btn
 from aiogram.types import InlineKeyboardMarkup as Kb
 
 from . import config, db, dbf
+from .i18n_x import tr
 from .handlers.sponsor import missing_for
 from .fmt import mail_text, short
 from .mail import manager
@@ -61,11 +62,12 @@ async def deliver(bot: Bot, addr: dict, mail: Mail, premium: bool) -> bool:
     if mail.links and not premium:
         text += "\n🔗 Verify-link buttons - 🔒 Premium"
 
+    lang = (await db.get_user(uid) or {}).get("lang") or "en"
     rows = [
-        [Btn(text="📖 Open full mail", callback_data=f"msg:{mid}")],
+        [Btn(text="📖 " + tr("open", lang), callback_data=f"msg:{mid}")],
         [
-            Btn(text="🚫 Block sender", callback_data=f"blk:{mid}"),
-            Btn(text="🗑 Delete address", callback_data=f"drop:{addr['id']}"),
+            Btn(text="🚫 " + tr("block", lang), callback_data=f"blk:{mid}"),
+            Btn(text="🗑 " + tr("deladdr", lang), callback_data=f"drop:{addr['id']}"),
         ],
     ]
     pref = await dbf.get_prefs(uid)
