@@ -13,6 +13,7 @@ from .. import config, db, dbx, limits, poller
 from ..fmt import esc, left, mail_text, sender_name, short
 from ..i18n import CREDIT, t
 from ..i18n_x import tr
+from ..i18n_y import labels, ty
 from .rewards import invite_kb
 from ..limits import has_tier, is_user_premium
 from ..mail import manager
@@ -23,14 +24,13 @@ from .sponsor import gate
 
 router = Router()
 
-MAIN_KB = ReplyKeyboardMarkup(
-    keyboard=[
-        [KeyboardButton(text="📧 New Email"), KeyboardButton(text="📥 Inbox")],
-        [KeyboardButton(text="📋 My Emails"), KeyboardButton(text="💎 Premium")],
-        [KeyboardButton(text="👤 Profile"), KeyboardButton(text="🎁 Invite")],
-    ],
-    resize_keyboard=True,
-)
+def main_kb(lang: str = "en") -> ReplyKeyboardMarkup:
+    k = lambda key: KeyboardButton(text=ty(key, lang))  # noqa: E731
+    return ReplyKeyboardMarkup(
+        keyboard=[[k("k_new"), k("k_inbox")], [k("k_my"), k("k_prem")], [k("k_prof"), k("k_inv")]],
+        resize_keyboard=True,
+    )
+
 
 _last_refresh = {}
 
@@ -105,7 +105,7 @@ async def start(m: Message, command: CommandObject, is_new_user: bool = False, l
                 )
             except Exception:
                 pass
-    await m.answer(t(lang, "welcome"), reply_markup=MAIN_KB)
+    await m.answer(t(lang, "welcome"), reply_markup=main_kb(lang))
     if is_new_user:
         from .onboard import start_tutorial
 
@@ -119,11 +119,11 @@ async def help_(m: Message, lang: str = "en"):
             fda=config.FREE_DAILY_ADDRESSES, fe=config.FREE_EXPIRY_MIN, fd=config.FREE_DAILY_MAILS,
             fc=config.FREE_CUSTOM_DAYS, pa=config.PREMIUM_MAX_ADDRESSES, pe=config.PREMIUM_EXPIRY_HOURS // 24,
         ) + "\n\n" + CREDIT,
-        reply_markup=MAIN_KB,
+        reply_markup=main_kb(lang),
     )
 
 
-@router.message(F.text == "💎 Premium")
+@router.message(F.text.in_(labels("k_prem")))
 async def premium_btn(m: Message):
     await _show_plans(m)
 
@@ -148,7 +148,7 @@ async def providers_kb(prem: bool, username: str) -> Kb:
 
 
 @router.message(Command("new"))
-@router.message(F.text == "📧 New Email")
+@router.message(F.text.in_(labels("k_new")))
 async def cmd_new(m: Message, bot: Bot, command: CommandObject | None = None, lang: str = "en"):
     uid = m.from_user.id
     prem = await is_user_premium(uid)
@@ -281,7 +281,7 @@ async def render_inbox(a: dict):
 
 
 @router.message(Command("inbox"))
-@router.message(F.text == "📥 Inbox")
+@router.message(F.text.in_(labels("k_inbox")))
 async def cmd_inbox(m: Message, lang: str = "en"):
     a = await current_address(m.from_user.id)
     if not a:
@@ -339,7 +339,7 @@ async def cb_msg(c: CallbackQuery):
 
 # ---------------------------------------------------------------- my emails / extend / delete
 @router.message(Command("my"))
-@router.message(F.text == "📋 My Emails")
+@router.message(F.text.in_(labels("k_my")))
 async def cmd_my(m: Message):
     lst = await db.list_addresses(m.from_user.id)
     if not lst:
@@ -423,7 +423,7 @@ async def cmd_domains(m: Message):
 
 
 @router.message(Command("profile"))
-@router.message(F.text == "👤 Profile")
+@router.message(F.text.in_(labels("k_prof")))
 async def cmd_profile(m: Message):
     uid = m.from_user.id
     prem = await is_user_premium(uid)
@@ -432,35 +432,35 @@ async def cmd_profile(m: Message):
     u = await db.get_user(uid) or {}
     used = await db.daily_count(uid)
     if until > time.time():
-        plan = f"💎 {TIER_NAME[tier]} (till {time.strftime('%d %b %Y', time.localtime(until))})"
+        plan = f"💎 {TIER_NAME[tier]} ({ty('p_till', d=time.strftime('%d %b %Y', time.localtime(until)))})"
     elif prem:
         plan = "💎 Business (admin)"
     else:
-        plan = "🆓 Free"
-    daily = "unlimited" if lim.daily_mails is None else f"{used}/{lim.daily_mails}"
+        plan = "🆓 " + ty("p_free")
+    daily = ty("p_unl") if lim.daily_mails is None else f"{used}/{lim.daily_mails}"
     if prem:
-        new_addr, custom = "unlimited", "unlimited"
+        new_addr, custom = ty("p_unl"), ty("p_unl")
     else:
         n, _ = await db.created_since(uid, time.time() - 86400)
-        new_addr = f"{n}/{lim.daily_addresses} (last 24h)"
-        custom = "available" if not await custom_block(uid) else "used (1 per 30 days)"
+        new_addr = f"{n}/{lim.daily_addresses} ({ty('p_24')})"
+        custom = ty("p_avail") if not await custom_block(uid) else ty("p_used")
     await m.answer(
-        f"👤 <b>Profile</b>\n\nID: <code>{uid}</code>\nPlan: {plan}\n"
-        f"Active addresses: {await db.count_active(uid)}/{lim.max_addresses}\n"
-        f"New addresses: {new_addr}\nCustom name: {custom}\n"
-        f"Mails today: {daily}\nReferrals: {u.get('ref_count', 0)}"
-        + ("" if prem else "\n\n💎 Upgrade: /premium"),
+        f"👤 <b>{ty('p_title')}</b>\n\nID: <code>{uid}</code>\n{ty('p_plan')}: {plan}\n"
+        f"{ty('p_act')}: {await db.count_active(uid)}/{lim.max_addresses}\n"
+        f"{ty('p_new')}: {new_addr}\n{ty('p_custom')}: {custom}\n"
+        f"{ty('p_mails')}: {daily}\n{ty('p_ref')}: {u.get('ref_count', 0)}"
+        + ("" if prem else f"\n\n💎 {ty('p_up')}: /premium"),
         reply_markup=invite_kb(),
     )
 
 
 @router.message(Command("invite"))
-@router.message(F.text == "🎁 Invite")
+@router.message(F.text.in_(labels("k_inv")))
 async def cmd_invite(m: Message):
     me = await m.bot.me()
     link = f"https://t.me/{me.username}?start=ref_{m.from_user.id}"
     reward = (
-        f"Every friend who joins gives you +{config.REF_REWARD_DAYS} days Premium (max {config.REF_MAX} friends)."
-        if config.REF_REWARD_DAYS else "Share the bot with your friends!"
+        ty("i_reward", d=config.REF_REWARD_DAYS, m=config.REF_MAX)
+        if config.REF_REWARD_DAYS else ty("i_share")
     )
-    await m.answer(f"🎁 <b>Invite friends</b>\n\n{reward}\n\nYour link:\n{link}", reply_markup=invite_kb())
+    await m.answer(f"🎁 <b>{ty('i_title')}</b>\n\n{reward}\n\n{tr('link')}\n{link}", reply_markup=invite_kb())

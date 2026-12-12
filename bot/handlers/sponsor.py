@@ -20,6 +20,7 @@ from aiogram.types import InlineKeyboardMarkup as Kb
 from .. import config, db, dbx
 from ..db import _run
 from ..fmt import esc
+from ..i18n_y import labels
 from ..limits import is_user_premium
 
 router = Router()
@@ -261,7 +262,7 @@ class SponsorGate(BaseMiddleware):
                 return await handler(event, data)
             if data.get("raw_state") and (getattr(event, "photo", None) or cmd == "/cancel"):
                 return await handler(event, data)  # sending a UPI payment screenshot
-            if cmd in _ALLOWED_CMDS or text == "💎 Premium":
+            if cmd in _ALLOWED_CMDS or text in labels("k_prem"):
                 if cmd == "/start":  # welcome first (referral is counted), then the requirement
                     result = await handler(event, data)
                     g = await gate(bot, uid, lang)

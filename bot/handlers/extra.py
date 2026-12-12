@@ -54,6 +54,9 @@ async def cb_lang(c: CallbackQuery):
         await c.message.edit_text(i18n.t(code, "lang_set"))
     except TelegramBadRequest:
         pass
+    from .user import main_kb  # new bottom keyboard in the chosen language
+
+    await c.message.answer("✅", reply_markup=main_kb(code))
     await c.answer()
 
 

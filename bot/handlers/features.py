@@ -16,6 +16,7 @@ from aiogram.types import InlineKeyboardButton as Btn
 from aiogram.types import InlineKeyboardMarkup as Kb
 
 from .. import config, db, dbf, dbx, i18n, poller
+from ..i18n_y import ty
 from ..fmt import esc, left, short, sender_name
 from ..limits import is_user_premium
 from ..mail import manager
@@ -33,26 +34,26 @@ def _is_admin(uid: int) -> bool:
 
 # ---------------------------------------------------------------- settings panel
 def _onoff(v) -> str:
-    return "✅ ON" if v else "❌ OFF"
+    return "✅ " + ty("on") if v else "❌ " + ty("off")
 
 
 async def settings_view(uid: int, lang: str):
     p = await dbf.get_prefs(uid)
     nblocked = len(await dbf.list_blocks(uid))
     text = (
-        "⚙️ <b>Settings</b>\n\n"
-        f"🔕 Silent mail alerts: {_onoff(p['silent'])}\n"
-        f"🌙 Quiet hours (11 PM - 7 AM IST): {_onoff(p['quiet'])}\n"
-        f"🗑 Auto-delete address after an OTP arrives: {_onoff(p['autodel'])}\n"
-        f"📊 Daily summary (11 PM IST): {_onoff(p['summary'])}\n"
-        f"🚫 Blocked senders: {nblocked}\n"
-        f"🌐 Language: {i18n.LANG_NAMES.get(lang, lang)}\n\n"
-        "Tap a button to change it."
+        f"⚙️ <b>{ty('s_title')}</b>\n\n"
+        f"🔕 {ty('s_silent')}: {_onoff(p['silent'])}\n"
+        f"🌙 {ty('s_quiet')}: {_onoff(p['quiet'])}\n"
+        f"🗑 {ty('s_auto')}: {_onoff(p['autodel'])}\n"
+        f"📊 {ty('s_sum')}: {_onoff(p['summary'])}\n"
+        f"🚫 {ty('s_block')}: {nblocked}\n"
+        f"🌐 {ty('s_lang')}: {i18n.LANG_NAMES.get(lang, lang)}\n\n"
+        f"{ty('s_tap')}"
     )
     kb = Kb(inline_keyboard=[
-        [Btn(text="🔕 Silent", callback_data="set:silent"), Btn(text="🌙 Quiet hours", callback_data="set:quiet")],
-        [Btn(text="🗑 Auto-delete", callback_data="set:autodel"), Btn(text="📊 Summary", callback_data="set:summary")],
-        [Btn(text="🚫 Blocked list", callback_data="set:blocked"), Btn(text="🌐 Language", callback_data="set:lang")],
+        [Btn(text="🔕 " + ty("b_silent"), callback_data="set:silent"), Btn(text="🌙 " + ty("b_quiet"), callback_data="set:quiet")],
+        [Btn(text="🗑 " + ty("b_auto"), callback_data="set:autodel"), Btn(text="📊 " + ty("b_sum"), callback_data="set:summary")],
+        [Btn(text="🚫 " + ty("b_block"), callback_data="set:blocked"), Btn(text="🌐 " + ty("b_lang"), callback_data="set:lang")],
     ])
     return text, kb
 
@@ -71,7 +72,7 @@ async def cb_settings(c: CallbackQuery, lang: str = "en"):
         await dbf.toggle_pref(uid, key)
         text, kb = await settings_view(uid, lang)
         await safe_edit(c, text, kb)
-        await c.answer("Saved")
+        await c.answer(ty("saved"))
         return
     if key == "lang":
         names = list(i18n.LANG_NAMES.items())
@@ -371,12 +372,12 @@ WHATSNEW_DEFAULT = (
 
 @router.message(Command("faq"))
 async def cmd_faq(m: Message):
-    await m.answer(FAQ.format(fe=config.FREE_EXPIRY_MIN, pe=config.PREMIUM_EXPIRY_HOURS // 24))
+    await m.answer(ty("faq", fe=config.FREE_EXPIRY_MIN, pe=config.PREMIUM_EXPIRY_HOURS // 24))
 
 
 @router.message(Command("privacy"))
 async def cmd_privacy(m: Message):
-    await m.answer(PRIVACY)
+    await m.answer(ty("privacy"))
 
 
 @router.message(Command("whatsnew"))
